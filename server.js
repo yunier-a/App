@@ -370,16 +370,17 @@ async function storeMediaFiles(files) {
       };
 
       if (hasCloudinaryConfig) {
+        const resourceType = file.mimetype.startsWith("video/") ? "video" : "image";
         const uploaded = await cloudinary.uploader.upload(file.path, {
           folder: "el-hilo-vivo",
-          resource_type: "auto",
+          resource_type: resourceType,
         });
         storedItems.push({
           ...details,
           url: uploaded.secure_url,
           storage: "cloudinary",
           publicId: uploaded.public_id,
-          resourceType: file.mimetype.startsWith("video/") ? "video" : "image",
+          resourceType,
         });
       } else {
         const filename = `${crypto.randomBytes(16).toString("hex")}.${MEDIA_EXTENSIONS[file.mimetype]}`;
@@ -408,6 +409,13 @@ async function storeMediaFiles(files) {
   }
 
   return storedItems.map(({ storage, publicId, resourceType, filename, ...item }) => item);
+}
+
+function getMediaUploadErrorMessage(error) {
+  if (/unsupported video format or file/i.test(error.message || "")) {
+    return "El servicio no pudo procesar este video. Si lo grabaste en iPhone, expórtalo como MP4 con códec H.264 y vuelve a intentarlo.";
+  }
+  return error.message || "No se pudieron guardar los archivos.";
 }
 
 // Estado inicial en memoria (fácil de reemplazar luego por PostgreSQL/MongoDB)
@@ -1541,7 +1549,7 @@ app.post("/api/threads", requireAuth, receiveMedia, async (req, res) => {
     mediaItems = await storeMediaFiles(files);
   } catch (error) {
     console.error("Error guardando medios:", error);
-    return res.status(error.statusCode || 502).json({ error: error.message || "No se pudieron guardar los archivos." });
+    return res.status(error.statusCode || 502).json({ error: getMediaUploadErrorMessage(error) });
   } finally {
     await removeTemporaryFiles(files);
   }
@@ -1600,7 +1608,7 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
     mediaItems = await storeMediaFiles(files);
   } catch (error) {
     console.error("Error guardando medios de la respuesta:", error);
-    return res.status(error.statusCode || 502).json({ error: error.message || "No se pudieron guardar los archivos." });
+    return res.status(error.statusCode || 502).json({ error: getMediaUploadErrorMessage(error) });
   } finally {
     await removeTemporaryFiles(files);
   }
@@ -2280,6 +2288,12 @@ app.get("/index.html", (_req, res) => res.sendFile(path.join(__dirname, "index.h
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
 app.get("/live-stream.js", (_req, res) => res.sendFile(path.join(__dirname, "live-stream.js")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
+app.get("/favicon.svg", (_req, res) => res.sendFile(path.join(__dirname, "favicon.svg")));
+app.get("/favicon-32.png", (_req, res) => res.sendFile(path.join(__dirname, "favicon-32.png")));
+app.get("/apple-touch-icon.png", (_req, res) => res.sendFile(path.join(__dirname, "apple-touch-icon.png")));
+app.get("/icon-192.png", (_req, res) => res.sendFile(path.join(__dirname, "icon-192.png")));
+app.get("/icon-512.png", (_req, res) => res.sendFile(path.join(__dirname, "icon-512.png")));
+app.get("/site.webmanifest", (_req, res) => res.sendFile(path.join(__dirname, "site.webmanifest")));
 app.use(
   "/vendor/livekit",
   express.static(path.join(__dirname, "node_modules", "livekit-client", "dist"), { maxAge: "1d" })
