@@ -2791,6 +2791,7 @@ app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
 app.get("/live-stream.js", (_req, res) => res.sendFile(path.join(__dirname, "live-stream.js")));
 app.get("/seasonal-icons.js", (_req, res) => res.sendFile(path.join(__dirname, "seasonal-icons.js")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
+app.get("/nexa-neon.css", (_req, res) => res.sendFile(path.join(__dirname, "nexa-neon.css")));
 app.get("/service-worker.js", (_req, res) => {
   res.set("Cache-Control", "no-cache");
   res.sendFile(path.join(__dirname, "service-worker.js"));
