@@ -9,6 +9,7 @@ const API_BASE_URL =
       : DEFAULT_API_BASE_URL);
 window.API_BASE_URL = API_BASE_URL;
 const SAVED_THREADS_KEY = "el-hilo-vivo:saved-threads";
+const LIKED_THREADS_KEY = "nexa:liked-threads";
 const PROFILE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const PROFILE_IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,image/avif";
 
@@ -18,6 +19,16 @@ function readSavedThreads() {
     return new Set(Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : []);
   } catch (error) {
     console.error("No se pudieron leer los hilos guardados:", error);
+    return new Set();
+  }
+}
+
+function readLikedThreads() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(LIKED_THREADS_KEY) || "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : []);
+  } catch (error) {
+    console.error("No se pudieron leer los me gusta:", error);
     return new Set();
   }
 }
@@ -35,6 +46,7 @@ const state = {
   searchQuery: "",
   formatFilter: "all",
   savedThreadIds: readSavedThreads(),
+  likedThreadIds: readLikedThreads(),
   authEnabled: false,
   currentUser: null,
   authMode: "login",
@@ -140,7 +152,7 @@ function openAuthModal(mode = "login") {
   document.getElementById("auth-switch").textContent =
     mode === "register" ? "Ya tengo cuenta" : "Crear cuenta nueva";
   document.getElementById("auth-modal-title").textContent =
-    mode === "register" ? "Únete a El Hilo Vivo" : "Qué bueno verte";
+    mode === "register" ? "Únete a Nexa" : "Qué bueno verte";
   document.getElementById("auth-message").textContent = "";
   authModalEl.classList.remove("hidden");
 }
@@ -248,6 +260,14 @@ async function loadThreads() {
     }
 
     const threads = await apiRequest(`/api/threads?${params.toString()}`);
+    if (!state.authEnabled) {
+      threads.forEach((thread) => {
+        if (!state.likedThreadIds.has(thread.id)) return;
+        thread.likedByMe = true;
+        thread.reactions = thread.reactions || {};
+        thread.reactions.insight = (thread.reactions.insight ?? 0) + 1;
+      });
+    }
     state.threads = threads;
   } catch (err) {
     console.error("Error cargando hilos:", err);
@@ -435,6 +455,9 @@ function renderFeed() {
 
     const insightCount = thread.reactions?.insight ?? 0;
     const bookmarkCount = thread.reactions?.bookmark ?? 0;
+    const isLiked = state.authEnabled
+      ? Boolean(thread.likedByMe)
+      : state.likedThreadIds.has(thread.id);
     const isSaved = state.savedThreadIds.has(thread.id);
     const threadMediaHTML = renderMediaItems(thread.mediaItems || []);
     const mediaCaption = thread.mediaLabel ? `<span class="media-caption">${escapeHTML(thread.mediaLabel)}</span>` : "";
@@ -458,7 +481,7 @@ function renderFeed() {
       ${evolutionHTML}
 
       <div class="thread-actions">
-        <button class="action-btn ${thread.likedByMe ? "is-liked" : ""}" data-action="insight" data-id="${escapeHTML(thread.id)}" aria-pressed="${Boolean(thread.likedByMe)}">
+        <button class="action-btn ${isLiked ? "is-liked" : ""}" data-action="insight" data-id="${escapeHTML(thread.id)}" aria-pressed="${isLiked}">
           ❤️ Me gusta (${insightCount})
         </button>
         <button class="action-btn" data-action="bookmark" data-id="${escapeHTML(thread.id)}">
@@ -502,6 +525,28 @@ function renderFeed() {
       }
 
       if (action === "insight") {
+        if (!state.authEnabled) {
+          const updatedLikedThreads = new Set(state.likedThreadIds);
+          const wasLiked = updatedLikedThreads.has(id);
+          if (wasLiked) updatedLikedThreads.delete(id);
+          else updatedLikedThreads.add(id);
+
+          try {
+            localStorage.setItem(LIKED_THREADS_KEY, JSON.stringify([...updatedLikedThreads]));
+          } catch (err) {
+            alert(`No se pudo guardar el me gusta: ${err.message}`);
+            return;
+          }
+
+          state.likedThreadIds = updatedLikedThreads;
+          thread.likedByMe = !wasLiked;
+          thread.reactions = {
+            ...thread.reactions,
+            insight: Math.max(0, (thread.reactions?.insight ?? 0) + (wasLiked ? -1 : 1)),
+          };
+          renderFeed();
+          return;
+        }
         if (!requireSignedIn()) return;
         try {
           const updatedReactions = await apiRequest(`/api/threads/${id}/reactions`, {
@@ -1432,7 +1477,7 @@ async function logout() {
   }
 }
 
-// Publicar nuevo Hilo Vivo en el backend
+// Publicar un hilo nuevo en el backend
 document.getElementById("btn-publish").onclick = async () => {
   if (!requireSignedIn()) return;
   const titleEl = document.getElementById("thread-title");

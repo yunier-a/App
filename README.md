@@ -1,10 +1,14 @@
-# El Hilo Vivo
+# Nexa
 
 ## Desarrollo local
 
 1. Instala dependencias con `npm install`.
 2. Inicia el backend con `npm start`.
 3. Abre `http://localhost:3000`; el backend sirve también la interfaz para que la sesión segura funcione en el mismo origen.
+
+## Icono en el teléfono
+
+En Android, abre Nexa en Chrome y usa **Añadir a pantalla de inicio** o **Instalar aplicación**. En iPhone, abre Nexa en Safari, toca **Compartir** y elige **Añadir a pantalla de inicio**. Se necesita servir la app por HTTPS para instalarla desde el dominio publicado.
 
 Sin `DATABASE_URL`, el servidor conserva el modo demo en memoria: no se habilitan cuentas y el contenido se reinicia al apagarlo. Para desarrollar con cuentas y persistencia, configura `DATABASE_URL` con una base PostgreSQL y reinicia el servidor. La conexión sigue la configuración TLS de la URL; usa `DATABASE_SSL=true` para exigir TLS o `DATABASE_SSL=false` solo si tu PostgreSQL local no ofrece TLS.
 
@@ -18,7 +22,7 @@ Las cuentas usan contraseñas derivadas con scrypt y sesiones aleatorias almacen
 
 Abre **Mi perfil** desde la barra superior, busca personas por nombre en **Conoce personas** o selecciona el nombre de alguien en un hilo para ver su actividad, formatos y círculos. Con PostgreSQL configurado puedes crear una cuenta, editar nombre, biografía, foto de perfil y portada, seguir otras cuentas, enviar o responder solicitudes de amistad y sincronizar guardados entre sesiones. Las fotos de perfil y portada aceptan JPG, PNG, WEBP, GIF o AVIF de hasta 5 MB cada una y se guardan en Cloudinary en producción.
 
-El feed incluye búsqueda, filtro por formato, enlaces compartibles que llevan directamente al hilo y reacciones **Me gusta** que cada cuenta puede activar o retirar. En modo demo, los guardados usan `localStorage`; con una cuenta se almacenan en PostgreSQL.
+El feed incluye búsqueda, filtro por formato, enlaces compartibles que llevan directamente al hilo y reacciones **Me gusta**: cada cuenta puede dar un solo like por hilo, incluso en sus propias publicaciones, y al volver a pulsar lo retira. En modo demo, los likes y guardados se conservan en `localStorage`; con una cuenta, los likes se almacenan en PostgreSQL.
 
 Con PostgreSQL configurado, la aplicación incluye mensajería privada, seguimiento, solicitudes de amistad con aceptar/rechazar, y notificaciones de mensajes, respuestas, seguidores, amistades y directos de cuentas que sigues. Las notificaciones se actualizan mientras la app está abierta; al seleccionar una alerta de directo, la app intenta conectarte si aún está activo. Los bloqueos ocultan mutuamente el contenido del feed y desactivan seguimientos y mensajes entre las cuentas.
 
