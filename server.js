@@ -5,7 +5,16 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const webPush = require("web-push");
+let webPush = null;
+try {
+  webPush = require("web-push");
+} catch (error) {
+  if (error.code !== "MODULE_NOT_FOUND" ||
+      !error.message.includes("Cannot find module 'web-push'")) {
+    throw error;
+  }
+  console.error("web-push no está instalado; las notificaciones push quedarán deshabilitadas.");
+}
 for (const [variable, protocol] of [
   ["CLOUDINARY_URL", "cloudinary://"],
   ["CLOUDINARY_ACCOUNT_URL", "account://"],
@@ -27,7 +36,18 @@ const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
 const TEMP_UPLOAD_DIR = path.join(os.tmpdir(), "el-hilo-vivo-uploads");
 const vapidPublicKey = process.env.VAPID_PUBLIC_KEY?.trim() || "";
 const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim() || "";
-const pushNotificationsEnabled = Boolean(vapidPublicKey && vapidPrivateKey);
+const configuredVapidSubject = process.env.VAPID_SUBJECT?.trim() || "";
+const vapidSubject = configuredVapidSubject || "mailto:admin@nexa.app";
+let vapidSubjectIsValid = false;
+try {
+  const parsedSubject = new URL(vapidSubject);
+  vapidSubjectIsValid = parsedSubject.protocol === "https:" || parsedSubject.protocol === "mailto:";
+} catch {
+  vapidSubjectIsValid = false;
+}
+let pushNotificationsEnabled = Boolean(
+  vapidPublicKey && vapidPrivateKey && webPush && vapidSubjectIsValid
+);
 const SEASON_THEME_COLORS = {
   spring: "#3d7c2d",
   summer: "#0b75b5",
@@ -58,12 +78,17 @@ fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
 cloudinary.config();
 app.set("trust proxy", 1);
 
-if (pushNotificationsEnabled) {
-  webPush.setVapidDetails(
-    process.env.VAPID_SUBJECT?.trim() || "mailto:admin@nexa.app",
-    vapidPublicKey,
-    vapidPrivateKey
-  );
+if (configuredVapidSubject && !vapidSubjectIsValid) {
+  console.error("VAPID_SUBJECT debe ser una URL https:// o un correo mailto:; Push queda deshabilitado.");
+} else if (pushNotificationsEnabled) {
+  try {
+    webPush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  } catch {
+    pushNotificationsEnabled = false;
+    console.error("La configuración VAPID no es válida; Push queda deshabilitado.");
+  }
+} else if (vapidPublicKey && vapidPrivateKey) {
+  console.error("No se pueden habilitar las notificaciones push porque falta web-push.");
 } else if (vapidPublicKey || vapidPrivateKey) {
   console.error("Configura VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY juntas para habilitar Web Push.");
 }
