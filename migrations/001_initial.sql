@@ -65,6 +65,25 @@ CREATE TABLE IF NOT EXISTS user_follows (
   CHECK (follower_id <> followed_id)
 );
 
+CREATE TABLE IF NOT EXISTS user_friendships (
+  user_low_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_high_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  requested_by uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status text NOT NULL CHECK (status IN ('pending', 'accepted')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_low_id, user_high_id),
+  CHECK (user_low_id < user_high_id),
+  CHECK (requested_by = user_low_id OR requested_by = user_high_id)
+);
+
+CREATE TABLE IF NOT EXISTS thread_likes (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  thread_id text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, thread_id)
+);
+
 CREATE TABLE IF NOT EXISTS circle_memberships (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   circle_id text NOT NULL,
