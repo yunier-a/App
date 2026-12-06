@@ -24,6 +24,12 @@ const PORT = process.env.PORT || 3000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
 const TEMP_UPLOAD_DIR = path.join(os.tmpdir(), "el-hilo-vivo-uploads");
+const SEASON_THEME_COLORS = {
+  spring: "#3d7c2d",
+  summer: "#0b75b5",
+  autumn: "#a6401b",
+  winter: "#123c78",
+};
 const MEDIA_EXTENSIONS = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -34,6 +40,14 @@ const MEDIA_EXTENSIONS = {
   "video/webm": "webm",
   "video/quicktime": "mov",
 };
+
+function getSeasonForDate(date = new Date()) {
+  const month = date.getMonth();
+  if (month >= 2 && month <= 4) return "spring";
+  if (month >= 5 && month <= 7) return "summer";
+  if (month >= 8 && month <= 10) return "autumn";
+  return "winter";
+}
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
@@ -100,6 +114,10 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "1d" }));
+app.use(
+  "/seasonal-icons",
+  express.static(path.join(__dirname, "seasonal-icons"), { maxAge: "1y", immutable: true })
+);
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16);
@@ -2287,13 +2305,38 @@ app.get("/", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
 app.get("/index.html", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
 app.get("/live-stream.js", (_req, res) => res.sendFile(path.join(__dirname, "live-stream.js")));
+app.get("/seasonal-icons.js", (_req, res) => res.sendFile(path.join(__dirname, "seasonal-icons.js")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
 app.get("/favicon.svg", (_req, res) => res.sendFile(path.join(__dirname, "favicon.svg")));
 app.get("/favicon-32.png", (_req, res) => res.sendFile(path.join(__dirname, "favicon-32.png")));
 app.get("/apple-touch-icon.png", (_req, res) => res.sendFile(path.join(__dirname, "apple-touch-icon.png")));
 app.get("/icon-192.png", (_req, res) => res.sendFile(path.join(__dirname, "icon-192.png")));
 app.get("/icon-512.png", (_req, res) => res.sendFile(path.join(__dirname, "icon-512.png")));
-app.get("/site.webmanifest", (_req, res) => res.sendFile(path.join(__dirname, "site.webmanifest")));
+app.get("/site.webmanifest", (req, res) => {
+  const requestedSeason = typeof req.query.season === "string" ? req.query.season : "";
+  const season = Object.prototype.hasOwnProperty.call(SEASON_THEME_COLORS, requestedSeason)
+    ? requestedSeason
+    : getSeasonForDate();
+  const version = "seasonal-icons-v1";
+
+  res.set("Cache-Control", "no-store");
+  res.type("application/manifest+json").send(JSON.stringify({
+    name: "Nexa — Comunidad en movimiento",
+    short_name: "Nexa",
+    description: "Conoce personas, comparte ideas y participa en directo.",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    background_color: "#f3f5f2",
+    theme_color: SEASON_THEME_COLORS[season],
+    icons: [192, 512].map((size) => ({
+      src: `/seasonal-icons/nexa-${season}-${size}.png?v=${version}`,
+      sizes: `${size}x${size}`,
+      type: "image/png",
+      purpose: "any",
+    })),
+  }));
+});
 app.use(
   "/vendor/livekit",
   express.static(path.join(__dirname, "node_modules", "livekit-client", "dist"), { maxAge: "1d" })
