@@ -221,6 +221,7 @@ function publicUser(user) {
     bio: user.bio,
     avatarUrl: user.avatar_url || "",
     bannerUrl: user.banner_url || "",
+    creatorModeEnabled: Boolean(user.creator_mode_enabled),
     isModerator: moderatorEmails.has(user.email.toLowerCase()),
   };
 }
@@ -252,7 +253,8 @@ app.use(async (req, res, next) => {
     const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
     const result = await pool.query(
       `SELECT users.id, users.display_name, users.email, users.bio,
-              users.avatar_url, users.banner_url, user_sessions.token_hash
+              users.avatar_url, users.banner_url, users.creator_mode_enabled,
+              user_sessions.token_hash
        FROM user_sessions
        JOIN users ON users.id = user_sessions.user_id
        WHERE user_sessions.token_hash = $1 AND user_sessions.expires_at > now()`,
@@ -924,7 +926,7 @@ app.post("/api/auth/register", async (req, res) => {
     const result = await pool.query(
       `INSERT INTO users (id, display_name, email, password_hash)
        VALUES ($1, $2, $3, $4)
-       RETURNING id, display_name, email, bio, avatar_url, banner_url`,
+       RETURNING id, display_name, email, bio, avatar_url, banner_url, creator_mode_enabled`,
       [crypto.randomUUID(), displayName, email, passwordHash]
     );
     const user = result.rows[0];
@@ -955,7 +957,8 @@ app.post("/api/auth/login", async (req, res) => {
 
   try {
     const result = await pool.query(
-      `SELECT id, display_name, email, bio, avatar_url, banner_url, password_hash
+      `SELECT id, display_name, email, bio, avatar_url, banner_url,
+              creator_mode_enabled, password_hash
        FROM users WHERE email = $1`,
       [email]
     );
@@ -1017,7 +1020,7 @@ app.patch("/api/profiles/me", requireAuth, receiveProfileImages, async (req, res
            avatar_url = COALESCE($4, avatar_url),
            banner_url = COALESCE($5, banner_url)
        WHERE id = $3
-       RETURNING id, display_name, email, bio, avatar_url, banner_url`,
+       RETURNING id, display_name, email, bio, avatar_url, banner_url, creator_mode_enabled`,
       [
         displayName,
         bio,
@@ -1050,6 +1053,33 @@ app.patch("/api/profiles/me", requireAuth, receiveProfileImages, async (req, res
     return res.status(500).json({ error: "No se pudo actualizar el perfil." });
   } finally {
     await removeTemporaryFiles(files);
+  }
+});
+
+app.patch("/api/profiles/me/creator-mode", requireAuth, async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura PostgreSQL para cambiar el tipo de perfil." });
+  }
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== "boolean") {
+    return res.status(400).json({ error: "Indica si quieres activar o desactivar el modo creador." });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE users
+       SET creator_mode_enabled = $1
+       WHERE id = $2
+       RETURNING creator_mode_enabled`,
+      [enabled, req.user.id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "No encontramos tu cuenta." });
+    }
+    return res.json({ creatorModeEnabled: result.rows[0].creator_mode_enabled });
+  } catch (error) {
+    console.error("No se pudo actualizar el modo de creador:", error);
+    return res.status(500).json({ error: "No se pudo cambiar el tipo de perfil." });
   }
 });
 
@@ -1192,6 +1222,7 @@ app.get("/api/profiles", async (req, res) => {
     if (!blockedByViewer && !blockingViewer && thread.author === author) {
       activity.push({
         kind: "thread",
+        threadId: thread.id,
         threadTitle: thread.title,
         body: thread.body,
         format: thread.format,
@@ -1206,6 +1237,8 @@ app.get("/api/profiles", async (req, res) => {
       if (!blockedByViewer && !blockingViewer && post.author === author) {
         activity.push({
           kind: "reply",
+          threadId: thread.id,
+          postId: post.id,
           threadTitle: thread.title,
           body: post.body,
           format: post.format,
@@ -1299,6 +1332,9 @@ app.get("/api/creator/dashboard", requireAuth, async (req, res) => {
   if (!pool) {
     return res.status(503).json({ error: "Configura PostgreSQL para usar el panel de creador." });
   }
+  if (!req.user.creatorModeEnabled) {
+    return res.status(403).json({ error: "Activa el modo creador desde tu perfil para abrir el panel." });
+  }
 
   const recentSince = Date.now() - 30 * 24 * 60 * 60 * 1000;
   const isRecent = (date) => {
@@ -1319,7 +1355,7 @@ app.get("/api/creator/dashboard", requireAuth, async (req, res) => {
   }
 
   try {
-    const [followersResult, likesResult] = await Promise.all([
+    const [followersResult, likesResult, qualifiedViewsResult, watchTimeResult] = await Promise.all([
       pool.query(
         `SELECT count(*) AS total,
                 count(*) FILTER (WHERE created_at >= now() - interval '30 days') AS recent
@@ -1337,6 +1373,20 @@ app.get("/api/creator/dashboard", requireAuth, async (req, res) => {
           [threadIds, req.user.id]
         )
         : Promise.resolve({ rows: [] }),
+      pool.query(
+        `SELECT count(*) AS total,
+                count(*) FILTER (WHERE qualified_at >= now() - interval '30 days') AS recent
+         FROM creator_video_qualified_views
+         WHERE creator_id = $1`,
+        [req.user.id]
+      ),
+      pool.query(
+        `SELECT COALESCE(sum(watched_seconds), 0) AS seconds
+         FROM creator_video_watch_sessions
+         WHERE creator_id = $1
+           AND updated_at >= now() - interval '30 days'`,
+        [req.user.id]
+      ),
     ]);
 
     const likesByThread = new Map(likesResult.rows.map((row) => [
@@ -1379,12 +1429,163 @@ app.get("/api/creator/dashboard", requireAuth, async (req, res) => {
         threads: authoredThreads.filter((thread) => isRecent(thread.createdAt)).length,
         likes: recentLikesReceived,
         replies: recentRepliesReceived,
+        qualifiedVideoViews: Number(qualifiedViewsResult.rows[0].recent),
+        videoWatchHours: Number(watchTimeResult.rows[0].seconds) / 3600,
       },
       topThreads,
     });
   } catch (error) {
     console.error("No se pudo cargar el panel de creador:", error);
     return res.status(500).json({ error: "No se pudieron cargar las estadísticas del creador." });
+  }
+});
+
+app.post("/api/creator/metrics/video-watch", requireAuth, async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura PostgreSQL para registrar métricas de video." });
+  }
+  const { threadId, postId = "", sessionId, durationSeconds, watchedSeconds } = req.body || {};
+  const validUuid = (value) => typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  if (typeof threadId !== "string" || !threadId || threadId.length > 100 ||
+      (postId !== "" && !validUuid(postId)) ||
+      !validUuid(sessionId) ||
+      !Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 14400 ||
+      !Number.isInteger(watchedSeconds) || watchedSeconds < 1 || watchedSeconds > 3600) {
+    return res.status(400).json({ error: "Los datos de reproducción no son válidos." });
+  }
+
+  const thread = state.threads.find((item) => item.id === threadId);
+  if (!thread) return res.status(404).json({ error: "No encontramos ese contenido." });
+  const post = postId ? (thread.posts || []).find((item) => item.id === postId) : null;
+  if (postId && !post) return res.status(404).json({ error: "No encontramos esa publicación." });
+  const contentAuthor = post ? post.author : thread.author;
+  const mediaItems = post ? post.mediaItems || [] : thread.mediaItems || [];
+  const contentId = `${post ? "post" : "thread"}:${post ? post.id : thread.id}`;
+  const hasVideo = [
+    ...mediaItems,
+  ].some((item) => typeof item.mediaType === "string" && item.mediaType.startsWith("video/"));
+  if (!hasVideo) return res.status(400).json({ error: "La publicación no contiene un video medible." });
+
+  let client = null;
+  let inTransaction = false;
+  try {
+    const creatorResult = await pool.query(
+      `SELECT id, creator_mode_enabled
+       FROM users
+       WHERE lower(display_name) = lower($1)`,
+      [contentAuthor]
+    );
+    const creator = creatorResult.rows[0];
+    if (!creator || !creator.creator_mode_enabled || creator.id === req.user.id) {
+      return res.json({ recorded: false });
+    }
+
+    const blocked = await pool.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = $2)
+          OR (blocker_id = $2 AND blocked_id = $1)`,
+      [req.user.id, creator.id]
+    );
+    if (blocked.rowCount > 0) return res.json({ recorded: false });
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    const existing = await client.query(
+      `SELECT viewer_id, creator_id, thread_id, content_id, duration_seconds,
+              watched_seconds, updated_at
+       FROM creator_video_watch_sessions
+       WHERE session_id = $1
+       FOR UPDATE`,
+      [sessionId]
+    );
+
+    let updatedSeconds = watchedSeconds;
+    if (existing.rowCount === 0) {
+      if (watchedSeconds > 5) {
+        await client.query("ROLLBACK");
+        inTransaction = false;
+        return res.status(400).json({ error: "El primer reporte de reproducción excede el límite." });
+      }
+      await client.query(
+        `INSERT INTO creator_video_watch_sessions
+           (session_id, viewer_id, creator_id, thread_id, content_id,
+            duration_seconds, watched_seconds)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [sessionId, req.user.id, creator.id, threadId, contentId, durationSeconds, watchedSeconds]
+      );
+    } else {
+      const session = existing.rows[0];
+      if (session.viewer_id !== req.user.id || session.creator_id !== creator.id ||
+          session.thread_id !== threadId || session.content_id !== contentId ||
+          session.duration_seconds !== durationSeconds) {
+        await client.query("ROLLBACK");
+        inTransaction = false;
+        return res.status(403).json({ error: "La sesión de reproducción no corresponde a este contenido." });
+      }
+      if (watchedSeconds <= session.watched_seconds) {
+        await client.query("COMMIT");
+        inTransaction = false;
+        return res.json({
+          recorded: true,
+          qualified: session.watched_seconds >= Math.min(10, Math.ceil(durationSeconds / 2)),
+        });
+      }
+      const elapsedSeconds = Math.max(
+        0,
+        (Date.now() - new Date(session.updated_at).getTime()) / 1000
+      );
+      const maximumIncrement = Math.min(15, Math.ceil(elapsedSeconds) + 2);
+      if (watchedSeconds - session.watched_seconds > maximumIncrement) {
+        await client.query("ROLLBACK");
+        inTransaction = false;
+        return res.status(400).json({ error: "El tiempo reportado supera el intervalo de reproducción." });
+      }
+      updatedSeconds = watchedSeconds;
+      await client.query(
+        `UPDATE creator_video_watch_sessions
+         SET watched_seconds = $1, updated_at = now()
+         WHERE session_id = $2`,
+        [updatedSeconds, sessionId]
+      );
+    }
+
+    const qualifyingSeconds = Math.min(10, Math.ceil(durationSeconds / 2));
+    const qualifies = updatedSeconds >= qualifyingSeconds;
+    let newQualifiedView = false;
+    if (qualifies) {
+      const qualifiedView = await client.query(
+        `INSERT INTO creator_video_qualified_views
+           (viewer_id, creator_id, thread_id, content_id)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (viewer_id, content_id) DO UPDATE
+         SET creator_id = EXCLUDED.creator_id, qualified_at = now()
+         WHERE creator_video_qualified_views.qualified_at < now() - interval '30 days'
+         RETURNING content_id`,
+        [req.user.id, creator.id, threadId, contentId]
+      );
+      newQualifiedView = qualifiedView.rowCount > 0;
+    }
+    await client.query("COMMIT");
+    inTransaction = false;
+    return res.json({
+      recorded: true,
+      qualified: qualifies,
+      newQualifiedView,
+    });
+  } catch (error) {
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la métrica de video:", rollbackError);
+      }
+    }
+    console.error("No se pudo registrar la métrica de video:", error);
+    return res.status(500).json({ error: "No se pudo registrar la reproducción." });
+  } finally {
+    if (client) client.release();
   }
 });
 

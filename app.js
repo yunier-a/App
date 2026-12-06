@@ -87,15 +87,18 @@ function getUploadedVideos(node) {
 }
 
 const registeredUploadedVideos = new WeakSet();
+const uploadedVideoWatchTrackers = new WeakMap();
 const uploadedVideoObserver = "IntersectionObserver" in window
   ? new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
       const video = entry.target;
       if (!entry.isIntersecting || entry.intersectionRatio < 0.35) {
+        video.dataset.monetizationVisible = "false";
         video.pause();
         return;
       }
 
+      video.dataset.monetizationVisible = "true";
       document.querySelectorAll("video[data-autoplay]").forEach((otherVideo) => {
         if (otherVideo !== video) otherVideo.pause();
       });
@@ -112,11 +115,74 @@ const uploadedVideoObserver = "IntersectionObserver" in window
   }, { threshold: 0.35 })
   : null;
 
+async function reportCreatorVideoWatch(video, tracker, force = false) {
+  if (!state.authEnabled || !state.currentUser || !video.dataset.creatorThreadId) return;
+  const watchedSeconds = Math.floor(tracker.watchedSeconds);
+  if (watchedSeconds <= tracker.reportedSeconds ||
+      (!force && watchedSeconds - tracker.reportedSeconds < 5) ||
+      tracker.reporting) {
+    return;
+  }
+  const durationSeconds = Math.ceil(video.duration);
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > 14400) return;
+
+  tracker.reporting = true;
+  try {
+    await apiRequest("/api/creator/metrics/video-watch", {
+      method: "POST",
+      body: JSON.stringify({
+        threadId: video.dataset.creatorThreadId,
+        postId: video.dataset.creatorPostId || "",
+        sessionId: tracker.sessionId,
+        durationSeconds,
+        watchedSeconds,
+      }),
+    });
+    tracker.reportedSeconds = watchedSeconds;
+  } catch (error) {
+    console.warn("No se pudo registrar el tiempo de reproducción:", error);
+  } finally {
+    tracker.reporting = false;
+  }
+}
+
 function registerUploadedVideo(video) {
   if (registeredUploadedVideos.has(video)) return;
   registeredUploadedVideos.add(video);
   video.muted = true;
   video.playsInline = true;
+  video.dataset.monetizationVisible = "false";
+  if (video.dataset.creatorThreadId) {
+    const tracker = {
+      sessionId: crypto.randomUUID(),
+      watchedSeconds: 0,
+      lastProgressAt: null,
+      reportedSeconds: 0,
+      reporting: false,
+    };
+    uploadedVideoWatchTrackers.set(video, tracker);
+    video.addEventListener("play", () => {
+      tracker.lastProgressAt = performance.now();
+    });
+    video.addEventListener("timeupdate", () => {
+      const now = performance.now();
+      if (video.paused || document.visibilityState !== "visible" ||
+          video.dataset.monetizationVisible !== "true" ||
+          !state.authEnabled || !state.currentUser) {
+        tracker.lastProgressAt = null;
+        return;
+      }
+      if (tracker.lastProgressAt !== null) {
+        tracker.watchedSeconds += Math.min(1, Math.max(0, (now - tracker.lastProgressAt) / 1000));
+      }
+      tracker.lastProgressAt = now;
+      void reportCreatorVideoWatch(video, tracker);
+    });
+    video.addEventListener("pause", () => {
+      tracker.lastProgressAt = null;
+      void reportCreatorVideoWatch(video, tracker, true);
+    });
+  }
 
   if (uploadedVideoObserver) {
     uploadedVideoObserver.observe(video);
@@ -295,12 +361,15 @@ function renderFileSelection(input, container) {
   container.append(list, clearButton);
 }
 
-function renderMediaItems(items) {
+function renderMediaItems(items, threadId = "", postId = "") {
   return items.map((item) => {
     const url = /^https?:\/\//i.test(item.url) ? item.url : `${API_BASE_URL}${item.url}`;
     const safeURL = escapeHTML(url);
     if (item.mediaType.startsWith("video/")) {
-      return `<video controls muted playsinline preload="metadata" data-autoplay="visible"><source src="${safeURL}" type="${escapeHTML(item.mediaType)}">Tu navegador no puede reproducir este video.</video>`;
+      const creatorThreadAttribute = threadId
+        ? `data-creator-thread-id="${escapeHTML(threadId)}" data-creator-post-id="${escapeHTML(postId)}"`
+        : "";
+      return `<video controls muted playsinline preload="metadata" data-autoplay="visible" ${creatorThreadAttribute}><source src="${safeURL}" type="${escapeHTML(item.mediaType)}">Tu navegador no puede reproducir este video.</video>`;
     }
 
     return `<img src="${safeURL}" alt="Contenido compartido por la comunidad" loading="lazy" />`;
@@ -503,7 +572,7 @@ function renderFeed() {
           ${posts
             .map(
               (post) => {
-                const postMediaHTML = renderMediaItems(post.mediaItems || []);
+                const postMediaHTML = renderMediaItems(post.mediaItems || [], thread.id, post.id);
                 return `
               <div class="sub-post">
                 <div class="sub-post-header">
@@ -530,7 +599,7 @@ function renderFeed() {
       ? Boolean(thread.likedByMe)
       : state.likedThreadIds.has(thread.id);
     const isSaved = state.savedThreadIds.has(thread.id);
-    const threadMediaHTML = renderMediaItems(thread.mediaItems || []);
+    const threadMediaHTML = renderMediaItems(thread.mediaItems || [], thread.id);
     const mediaCaption = thread.mediaLabel ? `<span class="media-caption">${escapeHTML(thread.mediaLabel)}</span>` : "";
 
     card.innerHTML = `
@@ -674,7 +743,7 @@ function renderProfile(profile) {
       const date = item.createdAt
         ? new Date(item.createdAt).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" })
         : "";
-      const mediaHTML = renderMediaItems(item.mediaItems || []);
+      const mediaHTML = renderMediaItems(item.mediaItems || [], item.threadId, item.postId);
       return `
         <article class="profile-activity-card">
           <div class="profile-activity-meta">
@@ -695,6 +764,25 @@ function renderProfile(profile) {
     }).join("")
     : '<div class="profile-empty">Todavía no hay actividad para mostrar.</div>';
   const friendshipStatus = profile.friendshipStatus || "none";
+  const creatorModeEnabled = Boolean(
+    profile.isCurrentUser && state.currentUser?.creatorModeEnabled
+  );
+  const creatorModeSettingsHTML = profile.isCurrentUser && state.authEnabled
+    ? `
+      <section class="creator-mode-settings">
+        <div>
+          <strong>${creatorModeEnabled ? "Modo creador activado" : "Perfil normal"}</strong>
+          <p>${creatorModeEnabled
+            ? "Tienes acceso a estadísticas para seguir tu crecimiento. Puedes volver al perfil normal cuando quieras."
+            : "Comparte fotos, videos, conversa y haz directos. Activa el modo creador si quieres consultar estadísticas y enfocarte en crecer."}
+            La monetización no está activa; si se ofrece en el futuro, dependerá de requisitos que Nexa publique.</p>
+        </div>
+        <button id="btn-toggle-creator-mode" class="btn-outline" type="button">
+          ${creatorModeEnabled ? "Volver al perfil normal" : "Activar modo creador"}
+        </button>
+      </section>
+    `
+    : "";
   const friendActions = {
     none: '<button class="btn-outline" type="button" data-friend-action="send">Agregar amigo</button>',
     request_sent: '<button class="btn-outline" type="button" data-friend-action="cancel">Cancelar solicitud</button>',
@@ -710,7 +798,9 @@ function renderProfile(profile) {
   let actionHTML = "";
   if (profile.isCurrentUser && state.authEnabled) {
     actionHTML = `<div class="profile-actions">
-      <button id="btn-creator-dashboard" class="btn-outline" type="button">Panel de creador</button>
+      ${creatorModeEnabled
+        ? '<button id="btn-creator-dashboard" class="btn-outline" type="button">Panel de creador</button>'
+        : ""}
       <button id="btn-edit-profile" class="btn-primary" type="button">Editar perfil</button>
       <button id="btn-logout" class="btn-outline" type="button">Cerrar sesión</button>
     </div>`;
@@ -738,6 +828,7 @@ function renderProfile(profile) {
         <p class="profile-bio">${escapeHTML(bio)}</p>
       </div>
     </section>
+    ${creatorModeSettingsHTML}
     ${actionHTML}
 
     <section class="profile-stats" aria-label="Actividad del perfil">
@@ -775,6 +866,10 @@ function renderProfile(profile) {
   if (editButton) editButton.onclick = () => openProfileEditor(profile);
   const creatorDashboardButton = document.getElementById("btn-creator-dashboard");
   if (creatorDashboardButton) creatorDashboardButton.onclick = openCreatorDashboard;
+  const creatorModeButton = document.getElementById("btn-toggle-creator-mode");
+  if (creatorModeButton) {
+    creatorModeButton.onclick = () => toggleCreatorMode(profile, creatorModeButton);
+  }
   const logoutButton = document.getElementById("btn-logout");
   if (logoutButton) logoutButton.onclick = logout;
   const followButton = document.getElementById("btn-follow-profile");
@@ -823,6 +918,23 @@ function renderProfile(profile) {
   const reportButton = document.getElementById("btn-report-profile");
   if (reportButton) {
     reportButton.onclick = () => openReportForm("user", profile.userId, "esta cuenta");
+  }
+}
+
+async function toggleCreatorMode(profile, button) {
+  if (!requireSocialAccount()) return;
+  button.disabled = true;
+  const enabled = !state.currentUser?.creatorModeEnabled;
+  try {
+    const result = await apiRequest("/api/profiles/me/creator-mode", {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    });
+    state.currentUser = { ...state.currentUser, creatorModeEnabled: result.creatorModeEnabled };
+    await openProfile(profile.author);
+  } catch (error) {
+    alert(`No se pudo cambiar el tipo de perfil: ${error.message}`);
+    button.disabled = false;
   }
 }
 
@@ -949,12 +1061,25 @@ function renderCreatorDashboard(summary) {
     { label: "Hilos publicados", total: totals.threads, recent: recent.threads, change: "publicados" },
     { label: "Me gusta recibidos", total: totals.likes, recent: recent.likes, change: "en el período" },
     { label: "Respuestas recibidas", total: totals.replies, recent: recent.replies, change: "en el período" },
+    {
+      label: "Reproducciones válidas",
+      total: recent.qualifiedVideoViews,
+      detail: `En los últimos ${summary.periodDays} días`,
+    },
+    {
+      label: "Horas de reproducción",
+      total: recent.videoWatchHours,
+      detail: `En los últimos ${summary.periodDays} días`,
+      format: (value) => new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(value),
+    },
   ];
   const metricCards = metrics.map((metric) => `
     <article class="creator-metric-card">
       <span>${escapeHTML(metric.label)}</span>
-      <strong>${new Intl.NumberFormat("es").format(metric.total)}</strong>
-      <small>+${new Intl.NumberFormat("es").format(metric.recent)} ${escapeHTML(metric.change)} en ${summary.periodDays} días</small>
+      <strong>${metric.format ? metric.format(metric.total) : new Intl.NumberFormat("es").format(metric.total)}</strong>
+      <small>${metric.detail
+        ? escapeHTML(metric.detail)
+        : `+${new Intl.NumberFormat("es").format(metric.recent)} ${escapeHTML(metric.change)} en ${summary.periodDays} días`}</small>
     </article>
   `).join("");
   const topThreads = summary.topThreads.length
@@ -981,7 +1106,7 @@ function renderCreatorDashboard(summary) {
       </div>
       <div class="creator-top-list">${topThreads}</div>
     </section>
-    <p class="creator-metrics-note">Las estadísticas muestran seguidores, me gusta y respuestas. Las impresiones y el alcance todavía no se registran en Nexa.</p>
+    <p class="creator-metrics-note"><strong>Monetización: requisitos pendientes de definición.</strong> Una reproducción válida requiere que una cuenta autenticada vea el video mientras se reproduce durante la mitad o 10 segundos (lo que ocurra primero); no se cuenta al propio creador y se limita a una por cuenta y video cada 30 días. Países, edad y umbrales aún no están definidos. Estas métricas son informativas: Nexa todavía no ofrece pagos ni declara elegibilidad.</p>
   `;
 }
 
@@ -1001,7 +1126,7 @@ async function loadCreatorDashboard() {
 }
 
 async function openCreatorDashboard() {
-  if (!requireSocialAccount()) return;
+  if (!requireSocialAccount() || !state.currentUser?.creatorModeEnabled) return;
   profileModalEl.classList.add("hidden");
   creatorDashboardModalEl.classList.remove("hidden");
   await loadCreatorDashboard();

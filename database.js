@@ -16,11 +16,19 @@ const pool = process.env.DATABASE_URL
 async function initializeDatabase(initialState) {
   if (!pool) return initialState;
 
-  const migration = fs.readFileSync(
-    path.join(__dirname, "migrations", "001_initial.sql"),
-    "utf8"
-  );
-  await pool.query(migration);
+  for (const migrationName of [
+    "001_initial.sql",
+    "002_push_subscriptions.sql",
+    "003_creator_mode.sql",
+    "004_creator_metrics.sql",
+    "005_creator_content_ids.sql",
+  ]) {
+    const migration = fs.readFileSync(
+      path.join(__dirname, "migrations", migrationName),
+      "utf8"
+    );
+    await pool.query(migration);
+  }
 
   const result = await pool.query(
     "SELECT value FROM app_state WHERE key = $1",
