@@ -52,6 +52,8 @@ const state = {
   authMode: "login",
   activeConversationId: null,
   activeReport: null,
+  seenMessageNotificationIds: new Set(),
+  messageNotificationOwnerId: null,
 };
 
 const FORMAT_LABELS = {
@@ -72,6 +74,7 @@ const authFormEl = document.getElementById("auth-form");
 const messagesModalEl = document.getElementById("messages-modal");
 const notificationsModalEl = document.getElementById("notifications-modal");
 const reportModalEl = document.getElementById("report-modal");
+const messageToastRegionEl = document.getElementById("message-toast-region");
 const threadFilesInput = document.getElementById("thread-files");
 const replyFilesInput = document.getElementById("reply-files");
 
@@ -1018,6 +1021,101 @@ function updateNotificationBadge(count) {
   badge.hidden = count < 1;
 }
 
+function dismissMessageToast(toast) {
+  toast.classList.add("is-dismissed");
+  window.setTimeout(() => toast.remove(), 180);
+}
+
+function showIncomingMessageToast(notification) {
+  if (!messageToastRegionEl) return;
+  const authorName = notification.actorName || "Alguien";
+  const toast = document.createElement("article");
+  toast.className = "message-toast";
+  toast.setAttribute("role", "status");
+
+  const openButton = document.createElement("button");
+  openButton.type = "button";
+  openButton.className = "message-toast-open";
+  openButton.setAttribute(
+    "aria-label",
+    `Mensaje nuevo de ${authorName}: ${notification.preview || "Tienes un mensaje nuevo"}. Abrir conversación`
+  );
+
+  const avatar = document.createElement("span");
+  avatar.className = "message-toast-avatar";
+  const initials = document.createElement("span");
+  initials.className = "message-toast-initials";
+  initials.textContent = getProfileInitials(authorName);
+  avatar.appendChild(initials);
+
+  if (notification.actorAvatarUrl) {
+    const avatarUrl = /^https?:\/\//i.test(notification.actorAvatarUrl)
+      ? notification.actorAvatarUrl
+      : `${API_BASE_URL}${notification.actorAvatarUrl}`;
+    const image = document.createElement("img");
+    image.src = avatarUrl;
+    image.alt = "";
+    image.addEventListener("error", () => image.remove(), { once: true });
+    avatar.appendChild(image);
+  }
+
+  const copy = document.createElement("span");
+  copy.className = "message-toast-copy";
+  const title = document.createElement("strong");
+  title.textContent = `${authorName} te escribió`;
+  const preview = document.createElement("span");
+  preview.className = "message-toast-preview";
+  preview.textContent = notification.preview || "Tienes un mensaje nuevo";
+  copy.append(title, preview);
+  openButton.append(avatar, copy);
+  openButton.addEventListener("click", () => {
+    dismissMessageToast(toast);
+    if (notification.payload?.conversationId) {
+      openMessages("", notification.payload.conversationId);
+    }
+  });
+
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.className = "message-toast-dismiss";
+  closeButton.setAttribute("aria-label", `Cerrar mensaje de ${authorName}`);
+  closeButton.textContent = "×";
+  closeButton.addEventListener("click", () => dismissMessageToast(toast));
+
+  toast.append(openButton, closeButton);
+  messageToastRegionEl.appendChild(toast);
+  while (messageToastRegionEl.children.length > 3) {
+    messageToastRegionEl.firstElementChild.remove();
+  }
+  window.setTimeout(() => {
+    if (toast.isConnected) dismissMessageToast(toast);
+  }, 7000);
+}
+
+function showNewMessageNotifications(items) {
+  const ownerId = state.currentUser?.id;
+  if (!ownerId) return;
+
+  const messageNotifications = items.filter((item) => item.kind === "message");
+  if (state.messageNotificationOwnerId !== ownerId) {
+    state.messageNotificationOwnerId = ownerId;
+    state.seenMessageNotificationIds = new Set(messageNotifications.map((item) => item.id));
+    return;
+  }
+
+  messageNotifications.slice().reverse().forEach((notification) => {
+    if (state.seenMessageNotificationIds.has(notification.id)) return;
+    state.seenMessageNotificationIds.add(notification.id);
+    if (!notification.readAt) showIncomingMessageToast(notification);
+  });
+
+  if (state.seenMessageNotificationIds.size > 200) {
+    state.seenMessageNotificationIds = new Set(
+      Array.from(state.seenMessageNotificationIds).slice(-100)
+    );
+  }
+}
+
 async function loadConversations() {
   const conversations = await apiRequest("/api/conversations");
   const list = document.getElementById("conversation-list");
@@ -1140,6 +1238,7 @@ async function loadNotifications(render = true) {
   }
   const result = await apiRequest("/api/notifications");
   updateNotificationBadge(result.unreadCount);
+  showNewMessageNotifications(result.items);
   if (!render) return;
 
   const list = document.getElementById("notifications-list");
@@ -1823,10 +1922,17 @@ async function init() {
 }
 
 window.setInterval(() => {
-  if (!state.authEnabled || !state.currentUser) return;
+  if (!state.authEnabled || !state.currentUser || document.visibilityState === "hidden") return;
   loadNotifications(false).catch((error) => {
     console.error("No se pudo actualizar el contador de notificaciones:", error);
   });
-}, 30000);
+}, 10000);
+
+document.addEventListener("visibilitychange", () => {
+  if (!state.authEnabled || !state.currentUser || document.visibilityState !== "visible") return;
+  loadNotifications(false).catch((error) => {
+    console.error("No se pudieron revisar los mensajes nuevos:", error);
+  });
+});
 
 init();

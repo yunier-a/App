@@ -1757,9 +1757,12 @@ app.get("/api/notifications", requireAuth, async (req, res) => {
     const result = await pool.query(
       `SELECT notifications.id, notifications.kind, notifications.payload,
               notifications.created_at, notifications.read_at,
-              COALESCE(users.display_name, 'Alguien') AS actor_name
+              COALESCE(users.display_name, 'Alguien') AS actor_name,
+              users.avatar_url AS actor_avatar_url,
+              messages.body AS message_body
        FROM notifications
        LEFT JOIN users ON users.id = notifications.actor_id
+       LEFT JOIN messages ON messages.id::text = notifications.payload->>'messageId'
        WHERE notifications.user_id = $1
        ORDER BY notifications.created_at DESC
        LIMIT 50`,
@@ -1775,6 +1778,8 @@ app.get("/api/notifications", requireAuth, async (req, res) => {
         kind: row.kind,
         payload: row.payload,
         actorName: row.actor_name,
+        actorAvatarUrl: row.actor_avatar_url || "",
+        preview: row.message_body || "",
         createdAt: row.created_at,
         readAt: row.read_at,
       })),
@@ -2047,12 +2052,14 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
          RETURNING id, sender_id, body, created_at`,
         [crypto.randomUUID(), req.params.conversationId, req.user.id, body]
       );
+      const message = result.rows[0];
       for (const recipient of recipients) {
         await client.query(
           `INSERT INTO notifications (id, user_id, actor_id, kind, payload)
            VALUES ($1, $2, $3, 'message', $4::jsonb)`,
           [crypto.randomUUID(), recipient.id, req.user.id, JSON.stringify({
             conversationId: req.params.conversationId,
+            messageId: message.id,
           })]
         );
       }
