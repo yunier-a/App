@@ -4338,12 +4338,7 @@ button:focus-visible {
     max-height: calc(100% - 150px);
     min-height: 0;
     border: 0;
-    background: linear-gradient(
-      180deg,
-      rgba(8, 9, 13, 0.08) 0%,
-      rgba(8, 9, 13, 0.64) 38%,
-      rgba(8, 9, 13, 0.9) 100%
-    );
+    background: transparent;
     pointer-events: none;
   }
 
