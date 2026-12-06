@@ -1,0 +1,1893 @@
+const express = require("express");
+const cors = require("cors");
+const multer = require("multer");
+const cloudinary = require("cloudinary").v2;
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { AccessToken, LiveKitAPI } = require("livekit-server-sdk");
+const { pool, initializeDatabase, persistState } = require("./database");
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
+const TEMP_UPLOAD_DIR = path.join(os.tmpdir(), "el-hilo-vivo-uploads");
+const MEDIA_EXTENSIONS = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "avif",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+};
+
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
+cloudinary.config();
+app.set("trust proxy", 1);
+
+const cloudConfig = cloudinary.config();
+const hasCloudinaryConfig = Boolean(
+  cloudConfig.cloud_name && cloudConfig.api_key && cloudConfig.api_secret
+);
+const mediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: TEMP_UPLOAD_DIR,
+    filename: (_req, file, callback) => {
+      callback(null, `${crypto.randomBytes(16).toString("hex")}.${MEDIA_EXTENSIONS[file.mimetype]}`);
+    },
+  }),
+  limits: { files: 10, fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (MEDIA_EXTENSIONS[file.mimetype]) {
+      callback(null, true);
+      return;
+    }
+
+    callback(new Error("Formato no compatible. Usa JPG, PNG, GIF, WEBP, AVIF, MP4, WEBM o MOV."));
+  },
+});
+const profileImageUpload = multer({
+  storage: multer.diskStorage({
+    destination: TEMP_UPLOAD_DIR,
+    filename: (_req, file, callback) => {
+      callback(null, `${crypto.randomBytes(16).toString("hex")}.${MEDIA_EXTENSIONS[file.mimetype]}`);
+    },
+  }),
+  limits: { files: 2, fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (file.mimetype.startsWith("image/") && MEDIA_EXTENSIONS[file.mimetype]) {
+      callback(null, true);
+      return;
+    }
+
+    callback(new Error("Las fotos de perfil y portada deben ser JPG, PNG, WEBP, GIF o AVIF."));
+  },
+});
+
+const allowedOrigins = new Set(
+  (process.env.FRONTEND_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
+const moderatorEmails = new Set(
+  (process.env.ADMIN_EMAILS || "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, Boolean(origin && allowedOrigins.has(origin)));
+  },
+  credentials: true,
+}));
+app.use(express.json());
+app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "1d" }));
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (error, derivedKey) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(`scrypt:${salt.toString("hex")}:${derivedKey.toString("hex")}`);
+    });
+  });
+}
+
+function verifyPassword(password, passwordHash) {
+  const [algorithm, saltHex, hashHex] = passwordHash.split(":");
+  if (algorithm !== "scrypt" || !saltHex || !hashHex) return Promise.resolve(false);
+  const expected = Buffer.from(hashHex, "hex");
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, Buffer.from(saltHex, "hex"), expected.length, (error, derivedKey) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(crypto.timingSafeEqual(expected, derivedKey));
+    });
+  });
+}
+
+function readCookie(req, name) {
+  const cookieHeader = req.headers.cookie || "";
+  const cookie = cookieHeader.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`));
+  return cookie ? cookie.slice(name.length + 1) : "";
+}
+
+function setSessionCookie(res, token) {
+  const isProduction = process.env.NODE_ENV === "production" || process.env.RENDER;
+  const secure = isProduction ? "; Secure" : "";
+  const sameSite = isProduction ? "None" : "Lax";
+  res.setHeader(
+    "Set-Cookie",
+    `hilo_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${SESSION_TTL_MS / 1000}${secure}`
+  );
+}
+
+function clearSessionCookie(res) {
+  const isProduction = process.env.NODE_ENV === "production" || process.env.RENDER;
+  const secure = isProduction ? "; Secure" : "";
+  const sameSite = isProduction ? "None" : "Lax";
+  res.setHeader(
+    "Set-Cookie",
+    `hilo_session=; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=0${secure}`
+  );
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    displayName: user.display_name,
+    email: user.email,
+    bio: user.bio,
+    avatarUrl: user.avatar_url || "",
+    bannerUrl: user.banner_url || "",
+    isModerator: moderatorEmails.has(user.email.toLowerCase()),
+  };
+}
+
+async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  await pool.query(
+    "INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)",
+    [tokenHash, userId, expiresAt]
+  );
+  return token;
+}
+
+app.use(async (req, res, next) => {
+  if (!pool || !req.path.startsWith("/api/")) {
+    next();
+    return;
+  }
+
+  const token = readCookie(req, "hilo_session");
+  if (!token) {
+    next();
+    return;
+  }
+
+  try {
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const result = await pool.query(
+      `SELECT users.id, users.display_name, users.email, users.bio,
+              users.avatar_url, users.banner_url, user_sessions.token_hash
+       FROM user_sessions
+       JOIN users ON users.id = user_sessions.user_id
+       WHERE user_sessions.token_hash = $1 AND user_sessions.expires_at > now()`,
+      [tokenHash]
+    );
+    if (result.rowCount > 0) {
+      req.user = publicUser(result.rows[0]);
+      req.sessionTokenHash = result.rows[0].token_hash;
+    }
+    next();
+  } catch (error) {
+    console.error("No se pudo validar la sesión:", error);
+    res.status(500).json({ error: "No se pudo validar la sesión." });
+  }
+});
+
+app.use((req, res, next) => {
+  const mutatingMethod = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
+  if (!pool || !req.user || !mutatingMethod) {
+    next();
+    return;
+  }
+
+  const origin = req.get("origin");
+  const ownOrigin = `${req.protocol}://${req.get("host")}`;
+  if (!origin || (origin !== ownOrigin && !allowedOrigins.has(origin))) {
+    res.status(403).json({ error: "Origen no autorizado para esta acción." });
+    return;
+  }
+  next();
+});
+
+function requireAuth(req, res, next) {
+  if (pool && !req.user) {
+    return res.status(401).json({ error: "Inicia sesión para realizar esta acción." });
+  }
+  next();
+}
+
+function getLiveKitConfig() {
+  const liveKitUrl = process.env.LIVEKIT_URL?.trim();
+  const apiKey = process.env.LIVEKIT_API_KEY?.trim();
+  const apiSecret = process.env.LIVEKIT_API_SECRET?.trim();
+  if (!liveKitUrl || !apiKey || !apiSecret) return null;
+
+  try {
+    const parsedUrl = new URL(liveKitUrl);
+    if (!["https:", "http:", "wss:", "ws:"].includes(parsedUrl.protocol)) return null;
+    if (parsedUrl.pathname !== "/" || parsedUrl.search || parsedUrl.hash) return null;
+
+    const secure = parsedUrl.protocol === "https:" || parsedUrl.protocol === "wss:";
+    return {
+      wsUrl: `${secure ? "wss:" : "ws:"}//${parsedUrl.host}`,
+      apiHost: `${secure ? "https:" : "http:"}//${parsedUrl.host}`,
+      apiKey,
+      apiSecret,
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function requireLiveKit(req, res, next) {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura PostgreSQL para habilitar los directos." });
+  }
+  if (!req.user) {
+    return res.status(401).json({ error: "Inicia sesión para usar los directos." });
+  }
+
+  const config = getLiveKitConfig();
+  if (!config) {
+    return res.status(503).json({
+      error: "Configura LIVEKIT_URL, LIVEKIT_API_KEY y LIVEKIT_API_SECRET en el servidor.",
+    });
+  }
+
+  req.liveKitConfig = config;
+  next();
+}
+
+async function createLiveKitToken(config, stream, user, role) {
+  const identity = role === "publisher" ? `host-${user.id}` : `viewer-${crypto.randomUUID()}`;
+  const token = new AccessToken(config.apiKey, config.apiSecret, {
+    identity,
+    name: user.displayName,
+    ttl: "15m",
+  });
+  token.addGrant({
+    roomJoin: true,
+    room: stream.room_name,
+    canPublish: role === "publisher",
+    canSubscribe: true,
+    canPublishData: false,
+  });
+  return { token: await token.toJwt(), wsUrl: config.wsUrl };
+}
+
+function requireModerator(req, res, next) {
+  if (!req.user || !moderatorEmails.has(req.user.email.toLowerCase())) {
+    return res.status(403).json({ error: "No tienes permisos de moderación." });
+  }
+  next();
+}
+
+async function addNotification(userId, actorId, kind, payload = {}, database = pool) {
+  await database.query(
+    `INSERT INTO notifications (id, user_id, actor_id, kind, payload)
+     VALUES ($1, $2, $3, $4, $5::jsonb)`,
+    [crypto.randomUUID(), userId, actorId, kind, JSON.stringify(payload)]
+  );
+}
+
+function receiveMedia(req, res, next) {
+  mediaUpload.array("media", 10)(req, res, (error) => {
+    if (!error) {
+      next();
+      return;
+    }
+
+    const status = error instanceof multer.MulterError
+      ? error.code === "LIMIT_FILE_SIZE" ? 413 : 400
+      : 415;
+    res.status(status).json({ error: error.message });
+  });
+}
+
+function receiveProfileImages(req, res, next) {
+  profileImageUpload.fields([
+    { name: "avatar", maxCount: 1 },
+    { name: "banner", maxCount: 1 },
+  ])(req, res, (error) => {
+    if (!error) {
+      next();
+      return;
+    }
+
+    const status = error instanceof multer.MulterError
+      ? error.code === "LIMIT_FILE_SIZE" ? 413 : 400
+      : 415;
+    res.status(status).json({ error: error.message });
+  });
+}
+
+async function removeTemporaryFiles(files) {
+  for (const file of files) {
+    try {
+      await fs.promises.unlink(file.path);
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        console.error("No se pudo limpiar un archivo temporal:", error);
+      }
+    }
+  }
+}
+
+async function storeMediaFiles(files) {
+  if (files.length > 0 && !hasCloudinaryConfig && (process.env.NODE_ENV === "production" || process.env.RENDER)) {
+    const error = new Error("Configura CLOUDINARY_URL en el servidor antes de publicar medios en producción.");
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const storedItems = [];
+
+  try {
+    for (const file of files) {
+      const details = {
+        mediaType: file.mimetype,
+        originalName: path.basename(file.originalname).slice(0, 200),
+        size: file.size,
+      };
+
+      if (hasCloudinaryConfig) {
+        const uploaded = await cloudinary.uploader.upload(file.path, {
+          folder: "el-hilo-vivo",
+          resource_type: "auto",
+        });
+        storedItems.push({
+          ...details,
+          url: uploaded.secure_url,
+          storage: "cloudinary",
+          publicId: uploaded.public_id,
+          resourceType: file.mimetype.startsWith("video/") ? "video" : "image",
+        });
+      } else {
+        const filename = `${crypto.randomBytes(16).toString("hex")}.${MEDIA_EXTENSIONS[file.mimetype]}`;
+        await fs.promises.copyFile(file.path, path.join(UPLOAD_DIR, filename));
+        storedItems.push({
+          ...details,
+          url: `/uploads/${filename}`,
+          storage: "local",
+          filename,
+        });
+      }
+    }
+  } catch (error) {
+    for (const item of storedItems) {
+      try {
+        if (item.storage === "cloudinary") {
+          await cloudinary.uploader.destroy(item.publicId, { resource_type: item.resourceType });
+        } else {
+          await fs.promises.unlink(path.join(UPLOAD_DIR, item.filename));
+        }
+      } catch (cleanupError) {
+        console.error("No se pudo limpiar un medio subido parcialmente:", cleanupError);
+      }
+    }
+    throw error;
+  }
+
+  return storedItems.map(({ storage, publicId, resourceType, filename, ...item }) => item);
+}
+
+// Estado inicial en memoria (fácil de reemplazar luego por PostgreSQL/MongoDB)
+let state = {
+  profiles: [
+    { author: "Yunier M.", bio: "Comparte aprendizajes sobre producción de audio y video." },
+    { author: "Carlos R.", bio: "Aporta ideas visuales y consejos prácticos a la comunidad." },
+    { author: "Elena Dev", bio: "Conversaciones sobre desarrollo de software y herramientas digitales." },
+    { author: "Homero Live", bio: "Sketches, humor y momentos detrás de cámara." },
+    { author: "Tú", bio: "" },
+  ],
+  circles: [
+    {
+      id: "c1",
+      name: "Creadores & Producción",
+      description: "Comunidad de video, audio, podcasts y crecimiento digital",
+    },
+    {
+      id: "c2",
+      name: "Tech & Apps",
+      description: "Desarrollo web, bots, IA y arquitectura de software",
+    },
+    {
+      id: "c3",
+      name: "Comedia & Cultura",
+      description: "Sketches, historias cotidianas y directos en vivo",
+    },
+  ],
+  threads: [
+    {
+      id: "t1",
+      circleId: "c1",
+      author: "Yunier M.",
+      title: "Cómo lograr audio limpio en un estudio cerrado sin gastar de más",
+      format: "clip",
+      body: "Clip rápido de 35s mostrando por qué aislar la interfaz de audio de la mesa elimina los golpes mecánicos.",
+      mediaLabel: "⚡ Clip Vertical (0:35) • 1080x1920",
+      createdAt: new Date().toISOString(),
+      reactions: { insight: 14, bookmark: 9 },
+      posts: [
+        {
+          id: "p1",
+          author: "Carlos R.",
+          format: "gallery",
+          body: "Subo 3 fotos de cómo monté los brazos articulados en mi escritorio siguiendo ese consejo.",
+        },
+        {
+          id: "p2",
+          author: "Yunier M.",
+          format: "long_video",
+          body: "🎬 Video completo (18:40): Configuración paso a paso de micrófonos dinámicos, ganancia y escena en OBS.",
+        },
+      ],
+    },
+    {
+      id: "t2",
+      circleId: "c2",
+      author: "Elena Dev",
+      title: "Arquitectura de un feed adaptable sin pestañas desconectadas",
+      format: "gallery",
+      body: "Secuencia visual con el diagrama de entidades: Círculo -> Hilo Vivo -> Publicación Multi-Formato.",
+      mediaLabel: "🖼️ Galería Visual (4 diapositivas)",
+      createdAt: new Date().toISOString(),
+      reactions: { insight: 22, bookmark: 17 },
+      posts: [],
+    },
+    {
+      id: "t3",
+      circleId: "c3",
+      author: "Homero Live",
+      title: "Cuando intentas grabar un sketch serio y pasa de todo detrás de cámara",
+      format: "clip",
+      body: "Toma falsa #4 del directo de anoche. ¿Quieren la versión extendida con comentarios?",
+      mediaLabel: "⚡ Clip Vertical (0:28) • Tendencia en Explorar",
+      createdAt: new Date().toISOString(),
+      reactions: { insight: 41, bookmark: 12 },
+      posts: [],
+    },
+  ],
+};
+
+// Ruta de verificación para Render
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok", service: "hilo-vivo-backend", database: pool ? "postgres" : "demo-memory" });
+});
+
+app.get("/api/auth/me", (req, res) => {
+  res.json({ enabled: Boolean(pool), user: req.user || null });
+});
+
+app.get("/api/live-streams", async (_req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura PostgreSQL para habilitar los directos." });
+  }
+
+  try {
+    await pool.query(
+      `UPDATE live_streams
+       SET status = 'ended', ended_at = now()
+       WHERE status = 'live' AND heartbeat_at < now() - interval '90 seconds'`
+    );
+    const result = await pool.query(
+      `SELECT live_streams.id, live_streams.host_user_id, live_streams.title,
+              live_streams.created_at, users.display_name AS host_name,
+              users.avatar_url AS host_avatar_url
+       FROM live_streams
+       JOIN users ON users.id = live_streams.host_user_id
+       WHERE live_streams.status = 'live'
+       ORDER BY live_streams.created_at DESC
+       LIMIT 50`
+    );
+    return res.json(result.rows.map((stream) => ({
+      id: stream.id,
+      title: stream.title,
+      hostName: stream.host_name,
+      hostAvatarUrl: stream.host_avatar_url || "",
+      startedAt: stream.created_at,
+      isMine: _req.user?.id === stream.host_user_id,
+    })));
+  } catch (error) {
+    console.error("No se pudieron cargar los directos:", error);
+    return res.status(500).json({ error: "No se pudieron cargar los directos." });
+  }
+});
+
+app.post("/api/live-streams", requireLiveKit, async (req, res) => {
+  const title = typeof req.body.title === "string" ? req.body.title.trim() : "";
+  if (!title || title.length > 100) {
+    return res.status(400).json({ error: "El título debe tener entre 1 y 100 caracteres." });
+  }
+
+  const streamId = crypto.randomUUID();
+  const roomName = `hilo-${streamId}`;
+  const stream = { id: streamId, room_name: roomName };
+
+  try {
+    const issuedToken = await createLiveKitToken(req.liveKitConfig, stream, req.user, "publisher");
+    await pool.query(
+      `UPDATE live_streams
+       SET status = 'ended', ended_at = now()
+       WHERE status = 'live' AND heartbeat_at < now() - interval '90 seconds'`
+    );
+    const result = await pool.query(
+      `INSERT INTO live_streams (id, host_user_id, room_name, title)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, title, created_at`,
+      [streamId, req.user.id, roomName, title]
+    );
+    return res.status(201).json({
+      stream: {
+        id: result.rows[0].id,
+        title: result.rows[0].title,
+        hostName: req.user.displayName,
+        startedAt: result.rows[0].created_at,
+        isMine: true,
+      },
+      ...issuedToken,
+      role: "publisher",
+    });
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.status(409).json({ error: "Ya tienes un directo activo." });
+    }
+    console.error("No se pudo iniciar el directo:", error);
+    return res.status(500).json({ error: "No se pudo iniciar el directo." });
+  }
+});
+
+app.post("/api/live-streams/:streamId/token", requireLiveKit, async (req, res) => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.streamId)) {
+    return res.status(400).json({ error: "El directo indicado no es válido." });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT live_streams.id, live_streams.host_user_id, live_streams.room_name,
+              live_streams.title, live_streams.created_at,
+              users.display_name AS host_name
+       FROM live_streams
+       JOIN users ON users.id = live_streams.host_user_id
+       WHERE live_streams.id = $1 AND live_streams.status = 'live'
+         AND live_streams.heartbeat_at >= now() - interval '90 seconds'`,
+      [req.params.streamId]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "Este directo ya no está disponible." });
+    }
+
+    const row = result.rows[0];
+    const role = row.host_user_id === req.user.id ? "publisher" : "viewer";
+    const stream = { id: row.id, room_name: row.room_name };
+    const issuedToken = await createLiveKitToken(req.liveKitConfig, stream, req.user, role);
+    return res.json({
+      stream: {
+        id: row.id,
+        title: row.title,
+        hostName: row.host_name,
+        startedAt: row.created_at,
+        isMine: role === "publisher",
+      },
+      ...issuedToken,
+      role,
+    });
+  } catch (error) {
+    console.error("No se pudo generar acceso al directo:", error);
+    return res.status(500).json({ error: "No se pudo entrar al directo." });
+  }
+});
+
+app.post("/api/live-streams/:streamId/heartbeat", requireAuth, async (req, res) => {
+  if (!pool || !req.user) {
+    return res.status(503).json({ error: "Se necesita una cuenta con PostgreSQL para transmitir." });
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.streamId)) {
+    return res.status(400).json({ error: "El directo indicado no es válido." });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE live_streams SET heartbeat_at = now()
+       WHERE id = $1 AND host_user_id = $2 AND status = 'live'
+       RETURNING id`,
+      [req.params.streamId, req.user.id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "El directo ya no está activo." });
+    }
+    return res.sendStatus(204);
+  } catch (error) {
+    console.error("No se pudo actualizar el estado del directo:", error);
+    return res.status(500).json({ error: "No se pudo mantener activo el directo." });
+  }
+});
+
+app.delete("/api/live-streams/:streamId", requireLiveKit, async (req, res) => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.streamId)) {
+    return res.status(400).json({ error: "El directo indicado no es válido." });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT room_name FROM live_streams
+       WHERE id = $1 AND host_user_id = $2 AND status = 'live'`,
+      [req.params.streamId, req.user.id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "El directo no existe o ya terminó." });
+    }
+
+    const liveKitApi = new LiveKitAPI({
+      host: req.liveKitConfig.apiHost,
+      apiKey: req.liveKitConfig.apiKey,
+      secret: req.liveKitConfig.apiSecret,
+    });
+    const rooms = await liveKitApi.room.listRooms([result.rows[0].room_name]);
+    if (rooms.length > 0) await liveKitApi.room.deleteRoom(result.rows[0].room_name);
+
+    await pool.query(
+      `UPDATE live_streams SET status = 'ended', ended_at = now()
+       WHERE id = $1 AND host_user_id = $2 AND status = 'live'`,
+      [req.params.streamId, req.user.id]
+    );
+    return res.sendStatus(204);
+  } catch (error) {
+    console.error("No se pudo finalizar el directo:", error);
+    return res.status(502).json({ error: "No se pudo finalizar el directo en LiveKit." });
+  }
+});
+
+app.post("/api/auth/register", async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura DATABASE_URL para activar las cuentas." });
+  }
+
+  const displayName = typeof req.body.displayName === "string" ? req.body.displayName.trim() : "";
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body.password === "string" ? req.body.password : "";
+
+  if (displayName.length < 2 || displayName.length > 40) {
+    return res.status(400).json({ error: "El nombre debe tener entre 2 y 40 caracteres." });
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ error: "Escribe un correo electrónico válido." });
+  }
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: "La contraseña debe tener entre 8 y 128 caracteres." });
+  }
+
+  try {
+    const passwordHash = await hashPassword(password);
+    const result = await pool.query(
+      `INSERT INTO users (id, display_name, email, password_hash)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, display_name, email, bio, avatar_url, banner_url`,
+      [crypto.randomUUID(), displayName, email, passwordHash]
+    );
+    const user = result.rows[0];
+    state.profiles.push({ author: user.display_name, bio: user.bio });
+    await persistState(state);
+    const token = await createSession(user.id);
+    setSessionCookie(res, token);
+    return res.status(201).json({ user: publicUser(user) });
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.status(409).json({ error: "Ese correo o nombre de usuario ya está registrado." });
+    }
+    console.error("No se pudo crear la cuenta:", error);
+    return res.status(500).json({ error: "No se pudo crear la cuenta." });
+  }
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura DATABASE_URL para activar las cuentas." });
+  }
+
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body.password === "string" ? req.body.password : "";
+  if (!email || !password) {
+    return res.status(400).json({ error: "El correo y la contraseña son obligatorios." });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT id, display_name, email, bio, avatar_url, banner_url, password_hash
+       FROM users WHERE email = $1`,
+      [email]
+    );
+    const user = result.rows[0];
+    if (!user || !(await verifyPassword(password, user.password_hash))) {
+      return res.status(401).json({ error: "Correo o contraseña incorrectos." });
+    }
+
+    await pool.query("DELETE FROM user_sessions WHERE expires_at <= now()");
+    const token = await createSession(user.id);
+    setSessionCookie(res, token);
+    return res.json({ user: publicUser(user) });
+  } catch (error) {
+    console.error("No se pudo iniciar sesión:", error);
+    return res.status(500).json({ error: "No se pudo iniciar sesión." });
+  }
+});
+
+app.post("/api/auth/logout", async (req, res) => {
+  try {
+    if (pool && req.sessionTokenHash) {
+      await pool.query("DELETE FROM user_sessions WHERE token_hash = $1", [req.sessionTokenHash]);
+    }
+    clearSessionCookie(res);
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("No se pudo cerrar sesión:", error);
+    return res.status(500).json({ error: "No se pudo cerrar sesión." });
+  }
+});
+
+app.patch("/api/profiles/me", requireAuth, receiveProfileImages, async (req, res) => {
+  const files = Object.values(req.files || {}).flat();
+  if (!pool) {
+    await removeTemporaryFiles(files);
+    return res.status(503).json({ error: "Configura DATABASE_URL para editar perfiles." });
+  }
+
+  const body = req.body || {};
+  const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+  const bio = typeof body.bio === "string" ? body.bio.trim() : "";
+  if (displayName.length < 2 || displayName.length > 40) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "El nombre debe tener entre 2 y 40 caracteres." });
+  }
+  if (bio.length > 280) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "La biografía no puede superar los 280 caracteres." });
+  }
+
+  try {
+    const storedItems = await storeMediaFiles(files);
+    const uploadedUrls = new Map(
+      files.map((file, index) => [file.fieldname, storedItems[index].url])
+    );
+    const result = await pool.query(
+      `UPDATE users
+       SET display_name = $1, bio = $2,
+           avatar_url = COALESCE($4, avatar_url),
+           banner_url = COALESCE($5, banner_url)
+       WHERE id = $3
+       RETURNING id, display_name, email, bio, avatar_url, banner_url`,
+      [
+        displayName,
+        bio,
+        req.user.id,
+        uploadedUrls.get("avatar") || null,
+        uploadedUrls.get("banner") || null,
+      ]
+    );
+    const oldName = req.user.displayName;
+    state.profiles = state.profiles.filter((profile) => profile.author !== oldName);
+    state.profiles.push({
+      author: displayName,
+      bio,
+      avatarUrl: result.rows[0].avatar_url,
+      bannerUrl: result.rows[0].banner_url,
+    });
+    state.threads.forEach((thread) => {
+      if (thread.author === oldName) thread.author = displayName;
+      (thread.posts || []).forEach((post) => {
+        if (post.author === oldName) post.author = displayName;
+      });
+    });
+    await persistState(state);
+    return res.json({ user: publicUser(result.rows[0]) });
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.status(409).json({ error: "Ese nombre ya está en uso." });
+    }
+    console.error("No se pudo actualizar el perfil:", error);
+    return res.status(500).json({ error: "No se pudo actualizar el perfil." });
+  } finally {
+    await removeTemporaryFiles(files);
+  }
+});
+
+app.get("/api/saved-threads", requireAuth, async (req, res) => {
+  if (!pool) return res.json([]);
+  try {
+    const result = await pool.query(
+      "SELECT thread_id FROM saved_threads WHERE user_id = $1 ORDER BY created_at DESC",
+      [req.user.id]
+    );
+    return res.json(result.rows.map((row) => row.thread_id));
+  } catch (error) {
+    console.error("No se pudieron cargar los guardados:", error);
+    return res.status(500).json({ error: "No se pudieron cargar los guardados." });
+  }
+});
+
+app.put("/api/saved-threads/:threadId", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para sincronizar los guardados." });
+  const threadExists = state.threads.some((thread) => thread.id === req.params.threadId);
+  if (!threadExists) return res.status(404).json({ error: "Hilo no encontrado." });
+  try {
+    await pool.query(
+      "INSERT INTO saved_threads (user_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [req.user.id, req.params.threadId]
+    );
+    return res.json({ saved: true });
+  } catch (error) {
+    console.error("No se pudo guardar el hilo:", error);
+    return res.status(500).json({ error: "No se pudo guardar el hilo." });
+  }
+});
+
+app.delete("/api/saved-threads/:threadId", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para sincronizar los guardados." });
+  try {
+    await pool.query(
+      "DELETE FROM saved_threads WHERE user_id = $1 AND thread_id = $2",
+      [req.user.id, req.params.threadId]
+    );
+    return res.json({ saved: false });
+  } catch (error) {
+    console.error("No se pudo quitar el hilo guardado:", error);
+    return res.status(500).json({ error: "No se pudo quitar el hilo guardado." });
+  }
+});
+
+// Listar círculos
+app.get("/api/circles", (_req, res) => {
+  res.json(state.circles);
+});
+
+app.get("/api/profiles", async (req, res) => {
+  let author = typeof req.query.author === "string" ? req.query.author : "";
+  let profile = state.profiles.find((item) => item.author === author);
+  let profileUser = null;
+  let blockedByViewer = false;
+  let blockingViewer = false;
+
+  if (pool) {
+    try {
+      const result = await pool.query(
+        `SELECT id, display_name, bio, avatar_url, banner_url
+         FROM users WHERE lower(display_name) = lower($1)`,
+        [author]
+      );
+      profileUser = result.rows[0] || null;
+      if (profileUser) {
+        author = profileUser.display_name;
+        profile = {
+          author: profileUser.display_name,
+          bio: profileUser.bio,
+          avatarUrl: profileUser.avatar_url,
+          bannerUrl: profileUser.banner_url,
+        };
+      }
+      if (profileUser && req.user) {
+        const blockResult = await pool.query(
+          `SELECT
+             EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2) AS viewer_blocked,
+             EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = $2 AND blocked_id = $1) AS target_blocked`,
+          [req.user.id, profileUser.id]
+        );
+        blockedByViewer = blockResult.rows[0].viewer_blocked;
+        blockingViewer = blockResult.rows[0].target_blocked;
+      }
+    } catch (error) {
+      console.error("No se pudo consultar el perfil:", error);
+      return res.status(500).json({ error: "No se pudo cargar el perfil solicitado." });
+    }
+  }
+
+  const activity = [];
+
+  state.threads.forEach((thread) => {
+    const circle = state.circles.find((item) => item.id === thread.circleId);
+    if (!blockedByViewer && !blockingViewer && thread.author === author) {
+      activity.push({
+        kind: "thread",
+        threadTitle: thread.title,
+        body: thread.body,
+        format: thread.format,
+        circleName: circle ? circle.name : "Comunidad",
+        createdAt: thread.createdAt,
+        mediaItems: thread.mediaItems || [],
+        mediaLabel: thread.mediaLabel || "",
+      });
+    }
+
+    (thread.posts || []).forEach((post) => {
+      if (!blockedByViewer && !blockingViewer && post.author === author) {
+        activity.push({
+          kind: "reply",
+          threadTitle: thread.title,
+          body: post.body,
+          format: post.format,
+          circleName: circle ? circle.name : "Comunidad",
+          createdAt: post.createdAt || thread.createdAt,
+          mediaItems: post.mediaItems || [],
+          mediaLabel: "",
+        });
+      }
+    });
+  });
+
+  if (!profile && activity.length === 0) {
+    return res.status(404).json({ error: "No encontramos el perfil solicitado." });
+  }
+
+  const circles = [...new Set(activity.map((item) => item.circleName))];
+  const formats = [...new Set(activity.map((item) => item.format))];
+
+  const response = {
+    author,
+    bio: profile ? profile.bio : "",
+    avatarUrl: profileUser ? profileUser.avatar_url : profile?.avatarUrl || "",
+    bannerUrl: profileUser ? profileUser.banner_url : profile?.bannerUrl || "",
+    threadCount: activity.filter((item) => item.kind === "thread").length,
+    replyCount: activity.filter((item) => item.kind === "reply").length,
+    circles,
+    formats,
+    activity: activity
+      .sort((first, second) => new Date(second.createdAt) - new Date(first.createdAt))
+      .slice(0, 20),
+    isCurrentUser: pool
+      ? Boolean(profileUser && req.user && profileUser.id === req.user.id)
+      : author === "Tú",
+    userId: profileUser ? profileUser.id : null,
+    isBlocked: blockedByViewer,
+    blockedBy: blockingViewer,
+    canMessage: Boolean(
+      profileUser && req.user && profileUser.id !== req.user.id &&
+      !blockedByViewer && !blockingViewer
+    ),
+  };
+  response.followable = response.canMessage;
+
+  if (pool && profileUser) {
+    try {
+      const counts = await pool.query(
+        `SELECT
+           (SELECT count(*) FROM user_follows WHERE followed_id = $1) AS followers,
+           (SELECT count(*) FROM user_follows WHERE follower_id = $1) AS following`,
+        [profileUser.id]
+      );
+      response.followerCount = Number(counts.rows[0].followers);
+      response.followingCount = Number(counts.rows[0].following);
+      response.isFollowing = Boolean(req.user && await pool.query(
+        "SELECT 1 FROM user_follows WHERE follower_id = $1 AND followed_id = $2",
+        [req.user.id, profileUser.id]
+      ).then((result) => result.rowCount));
+    } catch (error) {
+      console.error("No se pudieron cargar las relaciones del perfil:", error);
+      return res.status(500).json({ error: "No se pudieron cargar las relaciones del perfil." });
+    }
+  }
+
+  return res.json(response);
+});
+
+app.post("/api/profiles/:author/follow", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para activar los seguimientos." });
+  const client = await pool.connect();
+  let inTransaction = false;
+  try {
+    const targetResult = await client.query(
+      "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+      [req.params.author]
+    );
+    const target = targetResult.rows[0];
+    if (!target) return res.status(404).json({ error: "No encontramos esa cuenta." });
+    if (target.id === req.user.id) return res.status(400).json({ error: "No puedes seguir tu propia cuenta." });
+    const blocked = await client.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = $2)
+          OR (blocker_id = $2 AND blocked_id = $1)`,
+      [req.user.id, target.id]
+    );
+    if (blocked.rowCount > 0) return res.status(403).json({ error: "No puedes seguir esa cuenta." });
+    await client.query("BEGIN");
+    inTransaction = true;
+    const followed = await client.query(
+      `INSERT INTO user_follows (follower_id, followed_id)
+       VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING followed_id`,
+      [req.user.id, target.id]
+    );
+    if (followed.rowCount > 0) {
+      await addNotification(target.id, req.user.id, "follow", {}, client);
+    }
+    await client.query("COMMIT");
+    inTransaction = false;
+    return res.json({ following: true });
+  } catch (error) {
+    if (inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir el seguimiento:", rollbackError);
+      }
+    }
+    console.error("No se pudo seguir la cuenta:", error);
+    return res.status(500).json({ error: "No se pudo seguir la cuenta." });
+  } finally {
+    client.release();
+  }
+});
+
+app.delete("/api/profiles/:author/follow", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para activar los seguimientos." });
+  try {
+    await pool.query(
+      `DELETE FROM user_follows
+       WHERE follower_id = $1
+         AND followed_id = (SELECT id FROM users WHERE lower(display_name) = lower($2))`,
+      [req.user.id, req.params.author]
+    );
+    return res.json({ following: false });
+  } catch (error) {
+    console.error("No se pudo dejar de seguir la cuenta:", error);
+    return res.status(500).json({ error: "No se pudo dejar de seguir la cuenta." });
+  }
+});
+
+// Crear círculo
+app.post("/api/circles", requireAuth, async (req, res) => {
+  const { name, description } = req.body || {};
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: "El nombre del círculo es obligatorio." });
+  }
+
+  const newCircle = {
+    id: `c${Date.now()}`,
+    name: name.trim(),
+    description: (description || "Espacio comunitario").trim(),
+  };
+
+  state.circles.push(newCircle);
+  try {
+    await persistState(state);
+    if (pool && req.user) {
+      await pool.query(
+        "INSERT INTO circle_memberships (user_id, circle_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [req.user.id, newCircle.id]
+      );
+    }
+  } catch (error) {
+    console.error("No se pudo guardar el círculo:", error);
+    return res.status(500).json({ error: "No se pudo guardar el círculo." });
+  }
+  return res.status(201).json(newCircle);
+});
+
+app.post("/api/circles/:id/membership", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para guardar tus círculos." });
+  if (!state.circles.some((circle) => circle.id === req.params.id)) {
+    return res.status(404).json({ error: "Círculo no encontrado." });
+  }
+  try {
+    await pool.query(
+      "INSERT INTO circle_memberships (user_id, circle_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [req.user.id, req.params.id]
+    );
+    return res.json({ joined: true });
+  } catch (error) {
+    console.error("No se pudo unir al círculo:", error);
+    return res.status(500).json({ error: "No se pudo unir al círculo." });
+  }
+});
+
+app.delete("/api/circles/:id/membership", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para guardar tus círculos." });
+  try {
+    await pool.query(
+      "DELETE FROM circle_memberships WHERE user_id = $1 AND circle_id = $2",
+      [req.user.id, req.params.id]
+    );
+    return res.json({ joined: false });
+  } catch (error) {
+    console.error("No se pudo salir del círculo:", error);
+    return res.status(500).json({ error: "No se pudo salir del círculo." });
+  }
+});
+
+// Obtener hilos (soporta ?feed=circle&circleId=c1 o ?feed=explore)
+app.get("/api/threads", async (req, res) => {
+  const feed = req.query.feed === "explore" ? "explore" : "circle";
+  const circleId = req.query.circleId;
+
+  let filtered =
+    feed === "explore"
+      ? state.threads
+      : circleId
+        ? state.threads.filter((t) => t.circleId === circleId)
+        : state.threads;
+
+  if (pool && req.user) {
+    try {
+      const blockedUsers = await pool.query(
+        `SELECT DISTINCT users.display_name
+         FROM user_blocks
+         JOIN users
+           ON users.id = CASE
+             WHEN user_blocks.blocker_id = $1 THEN user_blocks.blocked_id
+             ELSE user_blocks.blocker_id
+           END
+         WHERE user_blocks.blocker_id = $1 OR user_blocks.blocked_id = $1`,
+        [req.user.id]
+      );
+      const blockedNames = new Set(blockedUsers.rows.map((row) => row.display_name));
+      filtered = filtered
+        .filter((thread) => !blockedNames.has(thread.author))
+        .map((thread) => ({
+          ...thread,
+          posts: (thread.posts || []).filter((post) => !blockedNames.has(post.author)),
+        }));
+    } catch (error) {
+      console.error("No se pudieron aplicar los bloqueos al feed:", error);
+      return res.status(500).json({ error: "No se pudo cargar el feed." });
+    }
+  }
+
+  return res.json(filtered);
+});
+
+// Crear nuevo hilo
+app.post("/api/threads", requireAuth, receiveMedia, async (req, res) => {
+  const files = req.files || [];
+  const { circleId, author, title, format, body, mediaLabel } = req.body || {};
+  const validFormats = ["clip", "gallery", "long_video"];
+  const cleanTitle = typeof title === "string" ? title.trim() : "";
+  const cleanBody = typeof body === "string" ? body.trim() : "";
+  const cleanMediaLabel = typeof mediaLabel === "string" ? mediaLabel.trim() : "";
+
+  if (!circleId || !cleanTitle || (!cleanBody && files.length === 0)) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "circleId, título y texto o archivo adjunto son obligatorios." });
+  }
+
+  const circleExists = state.circles.some((c) => c.id === circleId);
+  if (!circleExists) {
+    await removeTemporaryFiles(files);
+    return res.status(404).json({ error: "El círculo indicado no existe." });
+  }
+
+  const chosenFormat = validFormats.includes(format) ? format : "clip";
+  if (files.some((file) => chosenFormat !== "gallery" && !file.mimetype.startsWith("video/"))) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Este formato requiere archivos de video. Usa Galería para adjuntar imágenes." });
+  }
+  let mediaItems;
+
+  try {
+    mediaItems = await storeMediaFiles(files);
+  } catch (error) {
+    console.error("Error guardando medios:", error);
+    return res.status(error.statusCode || 502).json({ error: error.message || "No se pudieron guardar los archivos." });
+  } finally {
+    await removeTemporaryFiles(files);
+  }
+
+  const newThread = {
+    id: `t${Date.now()}`,
+    circleId,
+    author: pool ? req.user.displayName : typeof author === "string" && author.trim() ? author.trim() : "Tú",
+    title: cleanTitle,
+    format: chosenFormat,
+    body: cleanBody,
+    mediaLabel: cleanMediaLabel || (mediaItems.length ? "" : `${chosenFormat} • Contenido adjunto`),
+    mediaItems,
+    createdAt: new Date().toISOString(),
+    reactions: { insight: 1, bookmark: 0 },
+    posts: [],
+  };
+
+  state.threads.unshift(newThread);
+  try {
+    await persistState(state);
+  } catch (error) {
+    console.error("No se pudo guardar el hilo:", error);
+    return res.status(500).json({ error: "No se pudo guardar el hilo." });
+  }
+  return res.status(201).json(newThread);
+});
+
+// Añadir aporte / respuesta a un hilo
+app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) => {
+  const files = req.files || [];
+  const thread = state.threads.find((t) => t.id === req.params.id);
+  if (!thread) {
+    await removeTemporaryFiles(files);
+    return res.status(404).json({ error: "Hilo no encontrado." });
+  }
+
+  const { author, format, body } = req.body || {};
+  const validFormats = ["clip", "gallery", "long_video"];
+  const chosenFormat = validFormats.includes(format) ? format : "clip";
+  const cleanBody = typeof body === "string" ? body.trim() : "";
+
+  if (!cleanBody && files.length === 0) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Escribe un aporte o adjunta un archivo." });
+  }
+
+  if (files.some((file) => chosenFormat !== "gallery" && !file.mimetype.startsWith("video/"))) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Este formato requiere archivos de video. Usa Galería para adjuntar imágenes." });
+  }
+
+  let mediaItems;
+  try {
+    mediaItems = await storeMediaFiles(files);
+  } catch (error) {
+    console.error("Error guardando medios de la respuesta:", error);
+    return res.status(error.statusCode || 502).json({ error: error.message || "No se pudieron guardar los archivos." });
+  } finally {
+    await removeTemporaryFiles(files);
+  }
+
+  const newPost = {
+    id: `p${Date.now()}`,
+    author: pool ? req.user.displayName : typeof author === "string" && author.trim() ? author.trim() : "Tú",
+    format: chosenFormat,
+    body: cleanBody,
+    mediaItems,
+    createdAt: new Date().toISOString(),
+  };
+
+  thread.posts.push(newPost);
+  let client = null;
+  let inTransaction = false;
+  try {
+    if (pool) {
+      const threadAuthor = await pool.query(
+        "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+        [thread.author]
+      );
+      client = await pool.connect();
+      await client.query("BEGIN");
+      inTransaction = true;
+      await persistState(state, client);
+      if (threadAuthor.rowCount > 0 && threadAuthor.rows[0].id !== req.user.id) {
+        await addNotification(
+          threadAuthor.rows[0].id,
+          req.user.id,
+          "reply",
+          { threadId: thread.id },
+          client
+        );
+      }
+      await client.query("COMMIT");
+      inTransaction = false;
+    } else {
+      await persistState(state);
+    }
+  } catch (error) {
+    if (inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la respuesta:", rollbackError);
+      }
+    }
+    const failedPostIndex = thread.posts.indexOf(newPost);
+    if (failedPostIndex >= 0) thread.posts.splice(failedPostIndex, 1);
+    console.error("No se pudo guardar la respuesta:", error);
+    return res.status(500).json({ error: "No se pudo guardar la respuesta." });
+  } finally {
+    if (client) client.release();
+  }
+  return res.status(201).json(newPost);
+});
+
+// Registrar reacción con intención (insight | bookmark)
+app.post("/api/threads/:id/reactions", requireAuth, async (req, res) => {
+  const thread = state.threads.find((t) => t.id === req.params.id);
+  if (!thread) {
+    return res.status(404).json({ error: "Hilo no encontrado." });
+  }
+
+  const { type } = req.body || {};
+  if (type !== "insight" && type !== "bookmark") {
+    return res
+      .status(400)
+      .json({ error: "Tipo de reacción no válido (usa 'insight' o 'bookmark')." });
+  }
+
+  thread.reactions[type] += 1;
+  try {
+    await persistState(state);
+  } catch (error) {
+    console.error("No se pudo guardar la reacción:", error);
+    return res.status(500).json({ error: "No se pudo guardar la reacción." });
+  }
+  return res.json(thread.reactions);
+});
+
+app.get("/api/notifications", requireAuth, async (req, res) => {
+  if (!pool) return res.json({ items: [], unreadCount: 0 });
+  try {
+    const result = await pool.query(
+      `SELECT notifications.id, notifications.kind, notifications.payload,
+              notifications.created_at, notifications.read_at,
+              COALESCE(users.display_name, 'Alguien') AS actor_name
+       FROM notifications
+       LEFT JOIN users ON users.id = notifications.actor_id
+       WHERE notifications.user_id = $1
+       ORDER BY notifications.created_at DESC
+       LIMIT 50`,
+      [req.user.id]
+    );
+    const unread = await pool.query(
+      "SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL",
+      [req.user.id]
+    );
+    return res.json({
+      items: result.rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        payload: row.payload,
+        actorName: row.actor_name,
+        createdAt: row.created_at,
+        readAt: row.read_at,
+      })),
+      unreadCount: Number(unread.rows[0].count),
+    });
+  } catch (error) {
+    console.error("No se pudieron cargar las notificaciones:", error);
+    return res.status(500).json({ error: "No se pudieron cargar las notificaciones." });
+  }
+});
+
+app.patch("/api/notifications/read", requireAuth, async (req, res) => {
+  if (!pool) return res.json({ updated: 0 });
+  const conversationId = typeof req.body.conversationId === "string"
+    ? req.body.conversationId
+    : "";
+  const notificationId = typeof req.body.notificationId === "string"
+    ? req.body.notificationId
+    : "";
+  if (conversationId &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) {
+    return res.status(400).json({ error: "La conversación no es válida." });
+  }
+  if (notificationId &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(notificationId)) {
+    return res.status(400).json({ error: "La notificación no es válida." });
+  }
+  if (conversationId && notificationId) {
+    return res.status(400).json({ error: "Selecciona una notificación o una conversación." });
+  }
+  try {
+    const result = notificationId
+      ? await pool.query(
+        `UPDATE notifications SET read_at = now()
+         WHERE user_id = $1 AND id = $2 AND read_at IS NULL`,
+        [req.user.id, notificationId]
+      )
+      : conversationId
+        ? await pool.query(
+          `UPDATE notifications SET read_at = now()
+           WHERE user_id = $1 AND read_at IS NULL
+             AND payload->>'conversationId' = $2`,
+          [req.user.id, conversationId]
+        )
+        : await pool.query(
+          "UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL",
+          [req.user.id]
+        );
+    return res.json({ updated: result.rowCount });
+  } catch (error) {
+    console.error("No se pudieron marcar las notificaciones:", error);
+    return res.status(500).json({ error: "No se pudieron marcar las notificaciones." });
+  }
+});
+
+app.get("/api/conversations", requireAuth, async (req, res) => {
+  if (!pool) return res.json([]);
+  try {
+    const result = await pool.query(
+      `SELECT conversations.id,
+              other_user.id AS other_user_id,
+              other_user.display_name AS other_user_name,
+              latest.body AS latest_body,
+              latest.created_at AS latest_created_at,
+              (SELECT count(*) FROM messages unread
+               WHERE unread.conversation_id = conversations.id
+                 AND unread.sender_id = other_user.id
+                 AND unread.read_at IS NULL) AS unread_count
+       FROM conversations
+       JOIN conversation_members mine
+         ON mine.conversation_id = conversations.id AND mine.user_id = $1
+       JOIN conversation_members theirs
+         ON theirs.conversation_id = conversations.id AND theirs.user_id <> $1
+       JOIN users other_user ON other_user.id = theirs.user_id
+       LEFT JOIN LATERAL (
+         SELECT body, created_at FROM messages
+         WHERE conversation_id = conversations.id
+         ORDER BY created_at DESC LIMIT 1
+       ) latest ON true
+       WHERE NOT EXISTS (
+         SELECT 1 FROM user_blocks
+         WHERE (user_blocks.blocker_id = $1 AND user_blocks.blocked_id = other_user.id)
+            OR (user_blocks.blocker_id = other_user.id AND user_blocks.blocked_id = $1)
+       )
+       ORDER BY COALESCE(latest.created_at, conversations.created_at) DESC`,
+      [req.user.id]
+    );
+    return res.json(result.rows.map((row) => ({
+      id: row.id,
+      otherUserId: row.other_user_id,
+      otherUserName: row.other_user_name,
+      latestBody: row.latest_body || "",
+      updatedAt: row.latest_created_at || null,
+      unreadCount: Number(row.unread_count),
+    })));
+  } catch (error) {
+    console.error("No se pudieron cargar las conversaciones:", error);
+    return res.status(500).json({ error: "No se pudieron cargar las conversaciones." });
+  }
+});
+
+app.post("/api/conversations", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para iniciar conversaciones." });
+  const recipientName = typeof req.body.recipientName === "string"
+    ? req.body.recipientName.trim()
+    : "";
+  if (!recipientName || recipientName.length > 40) {
+    return res.status(400).json({ error: "Indica el nombre de la cuenta destinataria." });
+  }
+
+  const client = await pool.connect();
+  try {
+    const targetResult = await client.query(
+      "SELECT id, display_name FROM users WHERE lower(display_name) = lower($1)",
+      [recipientName]
+    );
+    const target = targetResult.rows[0];
+    if (!target) return res.status(404).json({ error: "Esa cuenta no existe." });
+    if (target.id === req.user.id) {
+      return res.status(400).json({ error: "No puedes iniciar una conversación contigo." });
+    }
+
+    const blocked = await client.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = $2)
+          OR (blocker_id = $2 AND blocked_id = $1)`,
+      [req.user.id, target.id]
+    );
+    if (blocked.rowCount > 0) {
+      return res.status(403).json({ error: "No se puede iniciar esta conversación." });
+    }
+
+    const existing = await client.query(
+      `SELECT conversations.id
+       FROM conversations
+       JOIN conversation_members mine
+         ON mine.conversation_id = conversations.id AND mine.user_id = $1
+       JOIN conversation_members theirs
+         ON theirs.conversation_id = conversations.id AND theirs.user_id = $2
+       WHERE (SELECT count(*) FROM conversation_members members
+              WHERE members.conversation_id = conversations.id) = 2
+       LIMIT 1`,
+      [req.user.id, target.id]
+    );
+    if (existing.rowCount > 0) {
+      return res.json({ id: existing.rows[0].id, otherUserName: target.display_name });
+    }
+
+    const conversationId = crypto.randomUUID();
+    await client.query("BEGIN");
+    await client.query("INSERT INTO conversations (id) VALUES ($1)", [conversationId]);
+    await client.query(
+      "INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2), ($1, $3)",
+      [conversationId, req.user.id, target.id]
+    );
+    await client.query("COMMIT");
+    return res.status(201).json({ id: conversationId, otherUserName: target.display_name });
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("No se pudo revertir la conversación:", rollbackError);
+    }
+    console.error("No se pudo iniciar la conversación:", error);
+    return res.status(500).json({ error: "No se pudo iniciar la conversación." });
+  } finally {
+    client.release();
+  }
+});
+
+app.get("/api/conversations/:conversationId/messages", requireAuth, async (req, res) => {
+  if (!pool) return res.json([]);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.conversationId)) {
+    return res.status(404).json({ error: "Conversación no encontrada." });
+  }
+  try {
+    const membership = await pool.query(
+      "SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2",
+      [req.params.conversationId, req.user.id]
+    );
+    if (membership.rowCount === 0) {
+      return res.status(404).json({ error: "Conversación no encontrada." });
+    }
+    const blockedParticipant = await pool.query(
+      `SELECT 1 FROM user_blocks
+       JOIN conversation_members peer
+         ON peer.conversation_id = $1 AND peer.user_id <> $2
+       WHERE (user_blocks.blocker_id = $2 AND user_blocks.blocked_id = peer.user_id)
+          OR (user_blocks.blocker_id = peer.user_id AND user_blocks.blocked_id = $2)`,
+      [req.params.conversationId, req.user.id]
+    );
+    if (blockedParticipant.rowCount > 0) {
+      return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    }
+
+    await pool.query(
+      `UPDATE messages SET read_at = now()
+       WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL`,
+      [req.params.conversationId, req.user.id]
+    );
+    const result = await pool.query(
+      `SELECT messages.id, messages.sender_id, users.display_name AS sender_name,
+              messages.body, messages.created_at
+       FROM messages
+       JOIN users ON users.id = messages.sender_id
+       WHERE messages.conversation_id = $1
+       ORDER BY messages.created_at DESC
+       LIMIT 100`,
+      [req.params.conversationId]
+    );
+    return res.json(result.rows.reverse().map((row) => ({
+      id: row.id,
+      senderId: row.sender_id,
+      senderName: row.sender_name,
+      body: row.body,
+      createdAt: row.created_at,
+      isMine: row.sender_id === req.user.id,
+    })));
+  } catch (error) {
+    console.error("No se pudieron cargar los mensajes:", error);
+    return res.status(500).json({ error: "No se pudieron cargar los mensajes." });
+  }
+});
+
+app.post("/api/conversations/:conversationId/messages", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para enviar mensajes." });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.conversationId)) {
+    return res.status(404).json({ error: "Conversación no encontrada." });
+  }
+  const body = typeof req.body.body === "string" ? req.body.body.trim() : "";
+  if (!body || body.length > 2000) {
+    return res.status(400).json({ error: "El mensaje debe tener entre 1 y 2000 caracteres." });
+  }
+
+  try {
+    const participants = await pool.query(
+      `SELECT users.id, users.display_name
+       FROM conversation_members
+       JOIN users ON users.id = conversation_members.user_id
+       WHERE conversation_members.conversation_id = $1`,
+      [req.params.conversationId]
+    );
+    if (!participants.rows.some((participant) => participant.id === req.user.id)) {
+      return res.status(404).json({ error: "Conversación no encontrada." });
+    }
+    const recipients = participants.rows.filter((participant) => participant.id !== req.user.id);
+    const blocked = await pool.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = ANY($2::uuid[]))
+          OR (blocked_id = $1 AND blocker_id = ANY($2::uuid[]))`,
+      [req.user.id, recipients.map((recipient) => recipient.id)]
+    );
+    if (blocked.rowCount > 0) {
+      return res.status(403).json({ error: "No se puede enviar este mensaje." });
+    }
+
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query("BEGIN");
+      result = await client.query(
+        `INSERT INTO messages (id, conversation_id, sender_id, body)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, sender_id, body, created_at`,
+        [crypto.randomUUID(), req.params.conversationId, req.user.id, body]
+      );
+      for (const recipient of recipients) {
+        await client.query(
+          `INSERT INTO notifications (id, user_id, actor_id, kind, payload)
+           VALUES ($1, $2, $3, 'message', $4::jsonb)`,
+          [crypto.randomUUID(), recipient.id, req.user.id, JSON.stringify({
+            conversationId: req.params.conversationId,
+          })]
+        );
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir el mensaje:", rollbackError);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+    const message = result.rows[0];
+    return res.status(201).json({
+      id: message.id,
+      senderId: message.sender_id,
+      senderName: req.user.displayName,
+      body: message.body,
+      createdAt: message.created_at,
+      isMine: true,
+    });
+  } catch (error) {
+    console.error("No se pudo enviar el mensaje:", error);
+    return res.status(500).json({ error: "No se pudo enviar el mensaje." });
+  }
+});
+
+app.post("/api/profiles/:author/block", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para bloquear cuentas." });
+  const client = await pool.connect();
+  try {
+    const targetResult = await client.query(
+      "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+      [req.params.author]
+    );
+    const target = targetResult.rows[0];
+    if (!target) return res.status(404).json({ error: "No encontramos esa cuenta." });
+    if (target.id === req.user.id) {
+      return res.status(400).json({ error: "No puedes bloquear tu propia cuenta." });
+    }
+
+    await client.query("BEGIN");
+    await client.query(
+      "INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [req.user.id, target.id]
+    );
+    await client.query(
+      `DELETE FROM user_follows
+       WHERE (follower_id = $1 AND followed_id = $2)
+          OR (follower_id = $2 AND followed_id = $1)`,
+      [req.user.id, target.id]
+    );
+    await client.query("COMMIT");
+    return res.json({ blocked: true });
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("No se pudo revertir el bloqueo:", rollbackError);
+    }
+    console.error("No se pudo bloquear la cuenta:", error);
+    return res.status(500).json({ error: "No se pudo bloquear la cuenta." });
+  } finally {
+    client.release();
+  }
+});
+
+app.delete("/api/profiles/:author/block", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para desbloquear cuentas." });
+  try {
+    await pool.query(
+      `DELETE FROM user_blocks
+       WHERE blocker_id = $1
+         AND blocked_id = (SELECT id FROM users WHERE lower(display_name) = lower($2))`,
+      [req.user.id, req.params.author]
+    );
+    return res.json({ blocked: false });
+  } catch (error) {
+    console.error("No se pudo desbloquear la cuenta:", error);
+    return res.status(500).json({ error: "No se pudo desbloquear la cuenta." });
+  }
+});
+
+app.post("/api/reports", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para enviar reportes." });
+  const { targetType, targetId, reason } = req.body || {};
+  const details = typeof req.body.details === "string" ? req.body.details.trim() : "";
+  const validTypes = ["user", "thread", "post", "message"];
+  const validReasons = ["spam", "harassment", "inappropriate", "impersonation", "other"];
+  if (!validTypes.includes(targetType) || typeof targetId !== "string" || !targetId.trim()) {
+    return res.status(400).json({ error: "El elemento que quieres reportar no es válido." });
+  }
+  if (!validReasons.includes(reason) || details.length > 1000) {
+    return res.status(400).json({ error: "Selecciona un motivo y limita los detalles a 1000 caracteres." });
+  }
+  if (["user", "message"].includes(targetType) &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)) {
+    return res.status(404).json({ error: "No encontramos el elemento reportado." });
+  }
+
+  try {
+    let targetExists = false;
+    if (targetType === "user") {
+      const result = await pool.query("SELECT 1 FROM users WHERE id = $1", [targetId]);
+      targetExists = result.rowCount > 0 && targetId !== req.user.id;
+    } else if (targetType === "thread") {
+      targetExists = state.threads.some((thread) => thread.id === targetId);
+    } else if (targetType === "post") {
+      targetExists = state.threads.some((thread) =>
+        (thread.posts || []).some((post) => post.id === targetId)
+      );
+    } else {
+      const result = await pool.query(
+        `SELECT 1 FROM messages
+         JOIN conversation_members
+           ON conversation_members.conversation_id = messages.conversation_id
+         WHERE messages.id = $1 AND conversation_members.user_id = $2
+           AND messages.sender_id <> $2`,
+        [targetId, req.user.id]
+      );
+      targetExists = result.rowCount > 0;
+    }
+    if (!targetExists) return res.status(404).json({ error: "No encontramos el elemento reportado." });
+
+    const duplicate = await pool.query(
+      `SELECT 1 FROM reports
+       WHERE reporter_id = $1 AND target_type = $2 AND target_id = $3 AND status = 'open'`,
+      [req.user.id, targetType, targetId.trim()]
+    );
+    if (duplicate.rowCount > 0) {
+      return res.status(409).json({ error: "Ya enviaste un reporte abierto sobre este elemento." });
+    }
+    const result = await pool.query(
+      `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, details)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, created_at`,
+      [crypto.randomUUID(), req.user.id, targetType, targetId.trim(), reason, details]
+    );
+    return res.status(201).json({ id: result.rows[0].id, createdAt: result.rows[0].created_at });
+  } catch (error) {
+    console.error("No se pudo registrar el reporte:", error);
+    return res.status(500).json({ error: "No se pudo registrar el reporte." });
+  }
+});
+
+app.get("/api/moderation/reports", requireAuth, requireModerator, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para revisar reportes." });
+  const status = typeof req.query.status === "string" ? req.query.status : "open";
+  const validStatuses = ["all", "open", "reviewing", "resolved", "dismissed"];
+  if (!validStatuses.includes(status)) {
+    return res.status(400).json({ error: "El filtro de estado no es válido." });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT reports.id, reports.target_type, reports.target_id, reports.reason,
+              reports.details, reports.status, reports.created_at,
+              reporter.display_name AS reporter_name,
+              target_user.display_name AS target_user_name,
+              target_message.body AS target_message_body
+       FROM reports
+       JOIN users reporter ON reporter.id = reports.reporter_id
+       LEFT JOIN users target_user
+         ON reports.target_type = 'user' AND target_user.id::text = reports.target_id
+       LEFT JOIN messages target_message
+         ON reports.target_type = 'message' AND target_message.id::text = reports.target_id
+       WHERE $1 = 'all' OR reports.status = $1
+       ORDER BY reports.created_at DESC
+       LIMIT 100`,
+      [status]
+    );
+    const items = result.rows.map((row) => {
+      let targetSummary = "";
+      if (row.target_type === "user") {
+        targetSummary = row.target_user_name || "Cuenta no disponible";
+      } else if (row.target_type === "message") {
+        targetSummary = row.target_message_body || "Mensaje no disponible";
+      } else {
+        const thread = state.threads.find((item) =>
+          row.target_type === "thread"
+            ? item.id === row.target_id
+            : (item.posts || []).some((post) => post.id === row.target_id)
+        );
+        if (row.target_type === "thread") {
+          targetSummary = thread ? `${thread.title}: ${thread.body}` : "Hilo no disponible";
+        } else {
+          const post = thread?.posts?.find((item) => item.id === row.target_id);
+          targetSummary = post ? `${thread.title}: ${post.body}` : "Aporte no disponible";
+        }
+      }
+
+      return {
+        id: row.id,
+        targetType: row.target_type,
+        targetId: row.target_id,
+        targetSummary: targetSummary.slice(0, 800),
+        reason: row.reason,
+        details: row.details,
+        status: row.status,
+        reporterName: row.reporter_name,
+        createdAt: row.created_at,
+      };
+    });
+    return res.json(items);
+  } catch (error) {
+    console.error("No se pudieron cargar los reportes de moderación:", error);
+    return res.status(500).json({ error: "No se pudieron cargar los reportes." });
+  }
+});
+
+app.patch("/api/moderation/reports/:reportId", requireAuth, requireModerator, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para actualizar reportes." });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.reportId)) {
+    return res.status(404).json({ error: "Reporte no encontrado." });
+  }
+  const validStatuses = ["reviewing", "resolved", "dismissed"];
+  const { status } = req.body || {};
+  if (!validStatuses.includes(status)) {
+    return res.status(400).json({ error: "El estado del reporte no es válido." });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE reports SET status = $1 WHERE id = $2 RETURNING id, status`,
+      [status, req.params.reportId]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Reporte no encontrado." });
+    return res.json({ id: result.rows[0].id, status: result.rows[0].status });
+  } catch (error) {
+    console.error("No se pudo actualizar el reporte:", error);
+    return res.status(500).json({ error: "No se pudo actualizar el reporte." });
+  }
+});
+
+app.get("/", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
+app.get("/index.html", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
+app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
+app.get("/live-stream.js", (_req, res) => res.sendFile(path.join(__dirname, "live-stream.js")));
+app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
+app.use(
+  "/vendor/livekit",
+  express.static(path.join(__dirname, "node_modules", "livekit-client", "dist"), { maxAge: "1d" })
+);
+
+async function startServer() {
+  try {
+    state = await initializeDatabase(state);
+  } catch (error) {
+    console.error("No se pudo inicializar PostgreSQL:", error);
+    if (pool) await pool.end();
+    process.exitCode = 1;
+    return;
+  }
+
+  app.listen(PORT, () => {
+    console.log(`Servidor corriendo en puerto ${PORT}${pool ? " con PostgreSQL" : " en modo demo"}`);
+  });
+}
+
+startServer();
