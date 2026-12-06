@@ -75,6 +75,73 @@ const reportModalEl = document.getElementById("report-modal");
 const threadFilesInput = document.getElementById("thread-files");
 const replyFilesInput = document.getElementById("reply-files");
 
+function getUploadedVideos(node) {
+  if (!(node instanceof Element)) return [];
+  const videos = Array.from(node.querySelectorAll("video[data-autoplay]"));
+  if (node.matches("video[data-autoplay]")) videos.unshift(node);
+  return videos;
+}
+
+const registeredUploadedVideos = new WeakSet();
+const uploadedVideoObserver = "IntersectionObserver" in window
+  ? new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      const video = entry.target;
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.35) {
+        video.pause();
+        return;
+      }
+
+      document.querySelectorAll("video[data-autoplay]").forEach((otherVideo) => {
+        if (otherVideo !== video) otherVideo.pause();
+      });
+
+      const playRequest = video.play();
+      if (playRequest) {
+        playRequest.catch((error) => {
+          if (error.name !== "AbortError") {
+            console.warn("No se pudo iniciar automáticamente el video:", error);
+          }
+        });
+      }
+    });
+  }, { threshold: 0.35 })
+  : null;
+
+function registerUploadedVideo(video) {
+  if (registeredUploadedVideos.has(video)) return;
+  registeredUploadedVideos.add(video);
+  video.muted = true;
+  video.playsInline = true;
+
+  if (uploadedVideoObserver) {
+    uploadedVideoObserver.observe(video);
+  } else {
+    video.autoplay = true;
+  }
+}
+
+const uploadedVideoContentObserver = new MutationObserver((records) => {
+  records.forEach((record) => {
+    record.addedNodes.forEach((node) => {
+      getUploadedVideos(node).forEach(registerUploadedVideo);
+    });
+    record.removedNodes.forEach((node) => {
+      getUploadedVideos(node).forEach((video) => {
+        video.pause();
+        uploadedVideoObserver?.unobserve(video);
+        registeredUploadedVideos.delete(video);
+      });
+    });
+  });
+});
+
+[feedContainerEl, profileContentEl].forEach((container) => {
+  if (!container) return;
+  uploadedVideoContentObserver.observe(container, { childList: true, subtree: true });
+  getUploadedVideos(container).forEach(registerUploadedVideo);
+});
+
 // Helper para peticiones HTTP al backend
 async function apiRequest(path, options = {}) {
   const headers = options.body instanceof FormData
@@ -229,7 +296,7 @@ function renderMediaItems(items) {
     const url = /^https?:\/\//i.test(item.url) ? item.url : `${API_BASE_URL}${item.url}`;
     const safeURL = escapeHTML(url);
     if (item.mediaType.startsWith("video/")) {
-      return `<video controls playsinline preload="metadata"><source src="${safeURL}" type="${escapeHTML(item.mediaType)}">Tu navegador no puede reproducir este video.</video>`;
+      return `<video controls muted playsinline preload="metadata" data-autoplay="visible"><source src="${safeURL}" type="${escapeHTML(item.mediaType)}">Tu navegador no puede reproducir este video.</video>`;
     }
 
     return `<img src="${safeURL}" alt="Contenido compartido por la comunidad" loading="lazy" />`;
