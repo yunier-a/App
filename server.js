@@ -532,6 +532,52 @@ let state = {
     { author: "Homero Live", bio: "Sketches, humor y momentos detrás de cámara." },
     { author: "Tú", bio: "" },
   ],
+  stories: [
+    {
+      id: "s1",
+      author: "Yunier M.",
+      authorUserId: null,
+      authorAvatarUrl: "",
+      body: "Preparando nuevas ideas para compartir con la comunidad.",
+      mediaItems: [],
+      createdAt: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+      seenBy: [],
+    },
+    {
+      id: "s2",
+      author: "Carlos R.",
+      authorUserId: null,
+      authorAvatarUrl: "",
+      body: "Un vistazo rápido a lo que estoy creando hoy.",
+      mediaItems: [],
+      createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 21 * 60 * 60 * 1000).toISOString(),
+      seenBy: [],
+    },
+    {
+      id: "s3",
+      author: "Elena Dev",
+      authorUserId: null,
+      authorAvatarUrl: "",
+      body: "Pequeños avances, grandes posibilidades. ✨",
+      mediaItems: [],
+      createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      expiresAt: new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString(),
+      seenBy: [],
+    },
+    {
+      id: "s4",
+      author: "Homero Live",
+      authorUserId: null,
+      authorAvatarUrl: "",
+      body: "¿Listos para el próximo directo?",
+      mediaItems: [],
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      seenBy: [],
+    },
+  ],
   circles: [
     {
       id: "c1",
@@ -1984,6 +2030,142 @@ app.get("/api/threads", async (req, res) => {
   }
 
   return res.json(filtered);
+});
+
+app.get("/api/stories", async (req, res) => {
+  const now = Date.now();
+  let activeStories = (Array.isArray(state.stories) ? state.stories : [])
+    .filter((story) => story && Number.isFinite(Date.parse(story.expiresAt)) &&
+      Date.parse(story.expiresAt) > now);
+  let blockedNames = new Set();
+
+  if (pool && req.user) {
+    try {
+      const blockedUsers = await pool.query(
+        `SELECT DISTINCT users.display_name
+         FROM user_blocks
+         JOIN users
+           ON users.id = CASE
+             WHEN user_blocks.blocker_id = $1 THEN user_blocks.blocked_id
+             ELSE user_blocks.blocker_id
+           END
+         WHERE user_blocks.blocker_id = $1 OR user_blocks.blocked_id = $1`,
+        [req.user.id]
+      );
+      blockedNames = new Set(blockedUsers.rows.map((row) => row.display_name));
+    } catch (error) {
+      console.error("No se pudieron aplicar los bloqueos a los estados:", error);
+      return res.status(500).json({ error: "No se pudieron cargar los estados." });
+    }
+  }
+
+  const viewerId = pool && req.user ? req.user.id : "demo";
+  const stories = activeStories
+    .filter((story) => !blockedNames.has(story.author))
+    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .map((story) => {
+      const { seenBy = [], ...publicStory } = story;
+      const profile = (state.profiles || []).find((item) => item.author === story.author);
+      return {
+        ...publicStory,
+        authorAvatarUrl: story.authorAvatarUrl || profile?.avatarUrl || "",
+        isOwn: pool
+          ? Boolean(req.user && story.authorUserId === req.user.id)
+          : story.author === "Tú",
+        seen: Array.isArray(seenBy) && seenBy.includes(viewerId),
+      };
+    });
+
+  return res.json(stories);
+});
+
+app.post("/api/stories", requireAuth, receiveMedia, async (req, res) => {
+  const files = req.files || [];
+  const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+
+  if (body.length > 500) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "El texto del estado no puede superar 500 caracteres." });
+  }
+  if (files.length > 1) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Un estado puede incluir un solo archivo." });
+  }
+  if (!body && files.length === 0) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Escribe un mensaje o añade una foto o video." });
+  }
+
+  let mediaItems;
+  try {
+    mediaItems = await storeMediaFiles(files);
+  } catch (error) {
+    console.error("Error guardando el medio del estado:", error);
+    return res.status(error.statusCode || 502).json({ error: getMediaUploadErrorMessage(error) });
+  } finally {
+    await removeTemporaryFiles(files);
+  }
+
+  const createdAt = new Date();
+  const author = pool
+    ? req.user.displayName
+    : typeof req.body?.author === "string" && req.body.author.trim()
+      ? req.body.author.trim()
+      : "Tú";
+  const profile = (state.profiles || []).find((item) => item.author === author);
+  const story = {
+    id: crypto.randomUUID(),
+    author,
+    authorUserId: pool ? req.user.id : null,
+    authorAvatarUrl: pool ? req.user.avatarUrl || "" : profile?.avatarUrl || "",
+    body,
+    mediaItems,
+    createdAt: createdAt.toISOString(),
+    expiresAt: new Date(createdAt.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    seenBy: [],
+  };
+
+  state.stories = (Array.isArray(state.stories) ? state.stories : [])
+    .filter((item) => item && Number.isFinite(Date.parse(item.expiresAt)) &&
+      Date.parse(item.expiresAt) > createdAt.getTime());
+  state.stories.unshift(story);
+  try {
+    await persistState(state);
+  } catch (error) {
+    state.stories = state.stories.filter((item) => item !== story);
+    console.error("No se pudo guardar el estado:", error);
+    return res.status(500).json({ error: "No se pudo guardar el estado." });
+  }
+
+  return res.status(201).json({ ...story, isOwn: true, seen: false });
+});
+
+app.post("/api/stories/:id/views", requireAuth, async (req, res) => {
+  const story = (Array.isArray(state.stories) ? state.stories : [])
+    .find((item) => item.id === req.params.id &&
+      Number.isFinite(Date.parse(item.expiresAt)) &&
+      Date.parse(item.expiresAt) > Date.now());
+  if (!story) return res.status(404).json({ error: "El estado ya no está disponible." });
+
+  const isOwn = pool && req.user
+    ? story.authorUserId === req.user.id
+    : story.author === "Tú";
+  if (isOwn) return res.json({ seen: false });
+
+  const viewerId = pool && req.user ? req.user.id : "demo";
+  const previousSeenBy = Array.isArray(story.seenBy) ? story.seenBy : [];
+  if (!previousSeenBy.includes(viewerId)) {
+    story.seenBy = [...previousSeenBy, viewerId];
+    try {
+      await persistState(state);
+    } catch (error) {
+      story.seenBy = previousSeenBy;
+      console.error("No se pudo registrar la visualización del estado:", error);
+      return res.status(500).json({ error: "No se pudo registrar la visualización." });
+    }
+  }
+
+  return res.json({ seen: true });
 });
 
 // Crear nuevo hilo

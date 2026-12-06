@@ -41,6 +41,10 @@ const state = {
   replyingThreadId: null,
   circles: [],
   threads: [],
+  stories: [],
+  storyGroups: [],
+  activeStoryGroupIndex: 0,
+  activeStoryIndex: 0,
   isLoading: false,
   loadError: null,
   searchQuery: "",
@@ -64,8 +68,20 @@ const FORMAT_LABELS = {
 
 // Referencias DOM
 const circlesListEl = document.getElementById("circles-list");
+const appShellEl = document.querySelector(".app-shell");
 const activeCircleHeaderEl = document.getElementById("active-circle-header");
 const feedContainerEl = document.getElementById("feed-container");
+const storiesListEl = document.getElementById("stories-list");
+const storiesStatusEl = document.getElementById("stories-status");
+const createPostModalEl = document.getElementById("create-post-modal");
+const storyCreateModalEl = document.getElementById("story-create-modal");
+const storyViewerModalEl = document.getElementById("story-viewer-modal");
+const storyMediaInput = document.getElementById("story-media");
+const storyCreateFormEl = document.getElementById("story-create-form");
+const storyViewerContentEl = document.getElementById("story-viewer-content");
+const storyViewerProgressEl = document.getElementById("story-viewer-progress");
+const storyViewerAuthorEl = document.getElementById("story-viewer-author");
+const storyViewerTimeEl = document.getElementById("story-viewer-time");
 const replyModalEl = document.getElementById("reply-modal");
 const profileModalEl = document.getElementById("profile-modal");
 const profileContentEl = document.getElementById("profile-content");
@@ -418,6 +434,191 @@ async function loadThreads() {
   }
 }
 
+async function loadStories() {
+  try {
+    const stories = await apiRequest("/api/stories");
+    if (!Array.isArray(stories)) {
+      throw new Error("La respuesta de estados no tiene un formato válido.");
+    }
+    state.stories = stories;
+    renderStories();
+    storiesStatusEl.textContent = "";
+  } catch (error) {
+    console.error("No se pudieron cargar los estados:", error);
+    storiesStatusEl.textContent = "No se pudieron actualizar los estados.";
+    if (state.stories.length === 0) {
+      storiesListEl.innerHTML = `<p class="social-empty">No se pudieron cargar los estados. Inténtalo de nuevo más tarde.</p>`;
+    }
+  }
+}
+
+function getStoryAvatarMarkup(name, avatarUrl) {
+  const contents = avatarUrl
+    ? `<img src="${escapeHTML(avatarUrl)}" alt="" loading="lazy" />`
+    : escapeHTML(getProfileInitials(name));
+  return `<span class="story-avatar" aria-hidden="true">${contents}</span>`;
+}
+
+function renderStories() {
+  const groups = [];
+  const groupMap = new Map();
+  state.stories.forEach((story) => {
+    const key = story.authorUserId || story.author;
+    let group = groupMap.get(key);
+    if (!group) {
+      group = { author: story.author, isOwn: false, stories: [] };
+      groupMap.set(key, group);
+      groups.push(group);
+    }
+    group.isOwn = group.isOwn || Boolean(story.isOwn);
+    group.stories.push(story);
+  });
+
+  const ownGroupIndex = groups.findIndex((group) => group.isOwn);
+  if (ownGroupIndex > 0) groups.unshift(groups.splice(ownGroupIndex, 1)[0]);
+  state.storyGroups = groups;
+
+  const ownGroup = groups.find((group) => group.isOwn);
+  const ownStory = ownGroup?.stories[0];
+  const ownAvatar = ownStory?.authorAvatarUrl || state.currentUser?.avatarUrl || "";
+  const ownTile = ownGroup
+    ? `<div class="story-tile">
+        <button class="story-bubble-button ${ownGroup.stories.every((story) => story.seen) ? "seen" : ""}" type="button" data-story-group="0" aria-label="Ver tu estado">
+          ${getStoryAvatarMarkup(state.currentUser?.displayName || "Tú", ownAvatar)}
+        </button>
+        <span class="story-label">Tu estado</span>
+        <button class="story-add-button" type="button" data-create-story="true" aria-label="Añadir otro estado">+</button>
+      </div>`
+    : `<div class="story-tile">
+        <button class="story-bubble-button seen" type="button" data-create-story="true" aria-label="Añadir tu primer estado">
+          ${getStoryAvatarMarkup(state.currentUser?.displayName || "Tú", ownAvatar)}
+        </button>
+        <span class="story-label">Tu estado</span>
+        <button class="story-add-button" type="button" data-create-story="true" aria-label="Añadir estado">+</button>
+      </div>`;
+
+  const otherTiles = groups.map((group, index) => {
+    if (group.isOwn) return "";
+    const firstStory = group.stories[0];
+    const unseen = group.stories.some((story) => !story.seen);
+    return `<div class="story-tile">
+      <button class="story-bubble-button ${unseen ? "" : "seen"}" type="button" data-story-group="${index}" aria-label="Ver estado de ${escapeHTML(group.author)}">
+        ${getStoryAvatarMarkup(group.author, firstStory.authorAvatarUrl)}
+      </button>
+      <span class="story-label">${escapeHTML(group.author)}</span>
+    </div>`;
+  }).join("");
+
+  storiesListEl.innerHTML = `${ownTile}${otherTiles || `<p class="social-empty">Todavía no hay estados nuevos. Comparte el primero.</p>`}`;
+}
+
+let storyCreateReturnFocus = null;
+
+function openStoryCreateModal(trigger) {
+  if (!requireSignedIn()) return;
+  storyCreateReturnFocus = trigger instanceof HTMLElement ? trigger : null;
+  document.getElementById("story-create-message").textContent = "";
+  storyCreateModalEl.classList.remove("hidden");
+  document.getElementById("story-text").focus();
+}
+
+function closeStoryCreateModal() {
+  storyCreateModalEl.classList.add("hidden");
+  if (storyCreateReturnFocus?.isConnected) storyCreateReturnFocus.focus();
+  storyCreateReturnFocus = null;
+}
+
+let storyReturnFocus = null;
+
+function openStoryViewer(groupIndex, trigger) {
+  if (!state.storyGroups[groupIndex]) return;
+  state.activeStoryGroupIndex = groupIndex;
+  state.activeStoryIndex = 0;
+  storyReturnFocus = trigger instanceof HTMLElement ? trigger : null;
+  storyViewerModalEl.classList.remove("hidden");
+  renderStoryViewer();
+}
+
+function closeStoryViewer() {
+  storyViewerModalEl.classList.add("hidden");
+  if (storyReturnFocus?.isConnected) storyReturnFocus.focus();
+  storyReturnFocus = null;
+}
+
+function renderStoryViewer() {
+  const group = state.storyGroups[state.activeStoryGroupIndex];
+  const story = group?.stories[state.activeStoryIndex];
+  if (!group || !story) {
+    closeStoryViewer();
+    return;
+  }
+
+  const avatar = getStoryAvatarMarkup(group.author, story.authorAvatarUrl);
+  storyViewerAuthorEl.innerHTML = `${avatar}<span>${escapeHTML(group.author)}</span>`;
+  const createdAt = new Date(story.createdAt);
+  storyViewerTimeEl.textContent = Number.isNaN(createdAt.getTime())
+    ? ""
+    : new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit" }).format(createdAt);
+  storyViewerProgressEl.innerHTML = group.stories.map((_item, index) =>
+    `<span class="story-progress-segment ${index < state.activeStoryIndex ? "is-seen" : index === state.activeStoryIndex ? "is-current" : ""}"></span>`
+  ).join("");
+
+  const mediaItems = Array.isArray(story.mediaItems) ? story.mediaItems : [];
+  const mediaMarkup = mediaItems.length
+    ? `<div class="story-viewer-media">${renderMediaItems(mediaItems)}</div>`
+    : "";
+  const bodyMarkup = story.body
+    ? `<p class="story-viewer-copy">${escapeHTML(story.body)}</p>`
+    : "";
+  storyViewerContentEl.innerHTML = `${mediaMarkup}${bodyMarkup}`;
+  document.getElementById("btn-story-previous").disabled =
+    state.activeStoryGroupIndex === 0 && state.activeStoryIndex === 0;
+  document.getElementById("btn-story-next").disabled =
+    state.activeStoryGroupIndex === state.storyGroups.length - 1 &&
+    state.activeStoryIndex === group.stories.length - 1;
+
+  if (!story.isOwn && !story.seen) {
+    story.seen = true;
+    if (group.stories.every((item) => item.seen)) {
+      storiesListEl.querySelector(`[data-story-group="${state.activeStoryGroupIndex}"]`)
+        ?.classList.add("seen");
+    }
+    if (!state.authEnabled || state.currentUser) {
+      apiRequest(`/api/stories/${encodeURIComponent(story.id)}/views`, { method: "POST" })
+        .catch((error) => {
+          console.error("No se pudo guardar la visualización del estado:", error);
+          storiesStatusEl.textContent = "No se pudo guardar que viste este estado.";
+        });
+    }
+  }
+}
+
+function moveStory(direction) {
+  const group = state.storyGroups[state.activeStoryGroupIndex];
+  if (!group) return;
+
+  if (direction > 0) {
+    if (state.activeStoryIndex < group.stories.length - 1) {
+      state.activeStoryIndex += 1;
+    } else if (state.activeStoryGroupIndex < state.storyGroups.length - 1) {
+      state.activeStoryGroupIndex += 1;
+      state.activeStoryIndex = 0;
+    } else {
+      closeStoryViewer();
+      return;
+    }
+  } else if (state.activeStoryIndex > 0) {
+    state.activeStoryIndex -= 1;
+  } else if (state.activeStoryGroupIndex > 0) {
+    state.activeStoryGroupIndex -= 1;
+    state.activeStoryIndex = state.storyGroups[state.activeStoryGroupIndex].stories.length - 1;
+  } else {
+    return;
+  }
+
+  renderStoryViewer();
+}
+
 // Renderizar barra lateral de Círculos
 function renderCircles() {
   circlesListEl.innerHTML = "";
@@ -476,9 +677,15 @@ function updateDashboardMetrics() {
     activeCircle?.description || "Descubre ideas y conversaciones de todos los círculos.";
   document.getElementById("rail-thread-count").textContent = circleThreads.length;
   document.getElementById("rail-reply-count").textContent = replyCount;
+  document.getElementById("feed-heading-title").textContent =
+    state.currentFeed === "circle"
+      ? "Publicaciones"
+      : state.currentFeed === "saved"
+        ? "Guardados"
+        : "Explorar la comunidad";
   document.getElementById("feed-summary").textContent =
     state.currentFeed === "circle"
-      ? "Ideas que la comunidad está haciendo crecer."
+      ? "Las últimas publicaciones y momentos de tu comunidad."
       : state.currentFeed === "saved"
         ? "Hilos que guardaste para volver a ellos."
         : "Conversaciones recientes de todos los círculos.";
@@ -1857,6 +2064,7 @@ authFormEl.onsubmit = async (event) => {
     } catch (error) {
       console.error("No se pudo actualizar el contador de notificaciones:", error);
     }
+    await loadStories();
     await loadThreads();
   } catch (error) {
     messageEl.textContent = error.message;
@@ -1978,6 +2186,7 @@ async function logout() {
     document.getElementById("moderation-modal").classList.add("hidden");
     closeProfile();
     await loadThreads();
+    await loadStories();
   } catch (error) {
     alert(`No se pudo cerrar sesión: ${error.message}`);
   }
@@ -2022,6 +2231,7 @@ document.getElementById("btn-publish").onclick = async () => {
     mediaEl.value = "";
     threadFilesInput.value = "";
     renderFileSelection(threadFilesInput, document.getElementById("thread-file-selection"));
+    closeCreatePostModal();
     await loadThreads();
   } catch (err) {
     alert(`Error al publicar el hilo: ${err.message}`);
@@ -2085,10 +2295,29 @@ function setDockActive(action) {
   });
 }
 
+let createPostReturnFocus = null;
+
+function openCreatePostModal(trigger) {
+  createPostReturnFocus = trigger instanceof HTMLElement ? trigger : null;
+  createPostModalEl.classList.remove("hidden");
+  setDockActive("create");
+  document.getElementById("thread-title").focus();
+}
+
+function closeCreatePostModal() {
+  createPostModalEl.classList.add("hidden");
+  setDockActive(state.currentFeed === "explore" ? "explore" : "home");
+  if (createPostReturnFocus?.isConnected) createPostReturnFocus.focus();
+  createPostReturnFocus = null;
+}
+
 function updateTabUI() {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.feed === state.currentFeed);
   });
+  const view = state.currentFeed === "explore" ? "explore" : "home";
+  appShellEl.dataset.view = view;
+  document.body.dataset.view = view;
   setDockActive(state.currentFeed === "explore" ? "explore" : "home");
 }
 
@@ -2109,17 +2338,96 @@ appDockEl?.addEventListener("click", (event) => {
   setDockActive(action);
 
   if (action === "home" || action === "explore") {
-    document.querySelector(`.tab-btn[data-feed="${action === "home" ? "circle" : "explore"}"]`)?.click();
+    state.currentFeed = action === "home" ? "circle" : "explore";
+    updateTabUI();
+    renderCircles();
+    void loadThreads();
   } else if (action === "create") {
-    document.querySelector(".composer-card")?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-      block: "center",
-    });
-    document.getElementById("thread-title")?.focus({ preventScroll: true });
+    openCreatePostModal(button);
   } else if (action === "notifications") {
     document.getElementById("btn-notifications")?.click();
   } else if (action === "profile") {
     document.getElementById("btn-my-profile")?.click();
+  }
+});
+
+storiesListEl.addEventListener("click", (event) => {
+  const createButton = event.target.closest("[data-create-story]");
+  if (createButton) {
+    openStoryCreateModal(createButton);
+    return;
+  }
+  const storyButton = event.target.closest("[data-story-group]");
+  if (storyButton) {
+    openStoryViewer(Number(storyButton.dataset.storyGroup), storyButton);
+  }
+});
+
+document.getElementById("btn-close-create-post").onclick = closeCreatePostModal;
+createPostModalEl.addEventListener("click", (event) => {
+  if (event.target === createPostModalEl) closeCreatePostModal();
+});
+document.getElementById("btn-close-story-create").onclick = closeStoryCreateModal;
+storyCreateModalEl.addEventListener("click", (event) => {
+  if (event.target === storyCreateModalEl) closeStoryCreateModal();
+});
+document.getElementById("btn-close-story-viewer").onclick = closeStoryViewer;
+document.getElementById("btn-story-previous").onclick = () => moveStory(-1);
+document.getElementById("btn-story-next").onclick = () => moveStory(1);
+storyViewerModalEl.addEventListener("click", (event) => {
+  if (event.target === storyViewerModalEl) closeStoryViewer();
+});
+
+storyMediaInput.addEventListener("change", () => {
+  renderFileSelection(storyMediaInput, document.getElementById("story-file-selection"));
+});
+
+storyCreateFormEl.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!requireSignedIn()) return;
+
+  const messageEl = document.getElementById("story-create-message");
+  const submitButton = document.getElementById("btn-publish-story");
+  const body = document.getElementById("story-text").value.trim();
+  const files = Array.from(storyMediaInput.files || []);
+  messageEl.textContent = "";
+
+  if (!body && files.length === 0) {
+    messageEl.textContent = "Escribe un mensaje o añade una foto o video.";
+    return;
+  }
+  if (body.length > 500) {
+    messageEl.textContent = "El texto no puede superar 500 caracteres.";
+    return;
+  }
+  if (files.length > 1 || files.some((file) => file.size > 50 * 1024 * 1024)) {
+    messageEl.textContent = files.length > 1
+      ? "Un estado puede incluir un solo archivo."
+      : "El archivo debe pesar 50 MB o menos.";
+    return;
+  }
+  if (files.some((file) => !file.type.startsWith("image/") && !file.type.startsWith("video/"))) {
+    messageEl.textContent = "El archivo debe ser una imagen o un video compatible.";
+    return;
+  }
+
+  submitButton.disabled = true;
+  try {
+    await apiRequest("/api/stories", {
+      method: "POST",
+      body: createRequestBody({
+        author: state.currentUser?.displayName || "Tú",
+        body,
+      }, files),
+    });
+    storyCreateFormEl.reset();
+    renderFileSelection(storyMediaInput, document.getElementById("story-file-selection"));
+    closeStoryCreateModal();
+    await loadStories();
+  } catch (error) {
+    messageEl.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
   }
 });
 
@@ -2140,7 +2448,17 @@ document.addEventListener("keydown", (event) => {
   const isEditing = target instanceof HTMLElement &&
     (target.isContentEditable || ["INPUT", "TEXTAREA"].includes(target.tagName));
 
-  if (event.key === "/" && !isEditing) {
+  if (event.key === "Escape" && !storyViewerModalEl.classList.contains("hidden")) {
+    closeStoryViewer();
+  } else if (event.key === "Escape" && !storyCreateModalEl.classList.contains("hidden")) {
+    closeStoryCreateModal();
+  } else if (event.key === "Escape" && !createPostModalEl.classList.contains("hidden")) {
+    closeCreatePostModal();
+  } else if (!storyViewerModalEl.classList.contains("hidden") && event.key === "ArrowRight") {
+    moveStory(1);
+  } else if (!storyViewerModalEl.classList.contains("hidden") && event.key === "ArrowLeft") {
+    moveStory(-1);
+  } else if (event.key === "/" && !isEditing) {
     event.preventDefault();
     feedSearchEl.focus();
   } else if (event.key === "Escape" && !profileModalEl.classList.contains("hidden")) {
@@ -2254,6 +2572,7 @@ document.getElementById("btn-submit-reply").onclick = async () => {
 
 // Inicialización
 async function init() {
+  updateTabUI();
   try {
     const account = await apiRequest("/api/auth/me");
     state.authEnabled = account.enabled;
@@ -2280,7 +2599,7 @@ async function init() {
 
     await loadCircles();
     renderCircles();
-    await loadThreads();
+    await Promise.all([loadThreads(), loadStories()]);
     if (sharedThreadId) {
       const sharedThread = document.getElementById(`thread-${sharedThreadId}`);
       if (sharedThread) {

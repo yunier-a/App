@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="nexa-neon.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" data-view="home">
     <!-- Barra lateral de Círculos (Comunidades) -->
     <aside class="sidebar">
       <div class="brand">
@@ -42,8 +42,6 @@
     <main class="main-content">
       <header class="topbar">
         <div class="feed-tabs">
-          <button class="tab-btn active" data-feed="circle">Mi Círculo</button>
-          <button class="tab-btn" data-feed="explore">Explorar</button>
           <button class="tab-btn" data-feed="saved">Guardados</button>
         </div>
 
@@ -72,6 +70,19 @@
           </button>
         </div>
       </header>
+
+      <section class="stories-section" aria-labelledby="stories-title">
+        <div class="stories-heading">
+          <div>
+            <p class="feed-kicker">MOMENTOS DE TU RED</p>
+            <h2 id="stories-title">Estados</h2>
+          </div>
+          <p id="stories-status" class="stories-status" role="status" aria-live="polite"></p>
+        </div>
+        <div id="stories-list" class="stories-list" aria-label="Estados recientes">
+          <p class="social-empty">Cargando estados...</p>
+        </div>
+      </section>
 
       <section class="people-search-section" aria-label="Buscar personas">
         <p class="people-search-heading">Conoce personas de la comunidad</p>
@@ -123,61 +134,12 @@
         </article>
       </section>
 
-      <!-- Compositor Multi-Formato -->
-      <section class="composer-card">
-        <div class="composer-heading">
-          <span class="composer-avatar">T</span>
-          <div>
-            <h2>Inicia un hilo</h2>
-            <p>Una idea puede ser el comienzo de algo grande.</p>
-          </div>
-        </div>
-        <div class="composer-formats">
-          <button type="button" class="format-chip active" data-format="clip">⚡ Clip Corto</button>
-          <button type="button" class="format-chip" data-format="gallery">🖼️ Galería / Historia</button>
-          <button type="button" class="format-chip" data-format="long_video">🎬 Video Largo</button>
-        </div>
-
-        <input
-          type="text"
-          id="thread-title"
-          class="input-field"
-          placeholder="Título del hilo o tema que quieres abrir..."
-        />
-
-        <textarea
-          id="thread-body"
-          class="textarea-field"
-          rows="2"
-          placeholder="Comparte la idea inicial. Luego tú o la comunidad podrán profundizar en este mismo hilo..."
-        ></textarea>
-
-        <div class="attachment-row">
-          <label class="upload-button">
-            <input id="thread-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
-            <span aria-hidden="true">＋</span> Adjuntar fotos o video
-          </label>
-          <p id="thread-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
-        </div>
-        <div id="thread-file-selection" class="media-selection" aria-live="polite" hidden></div>
-
-        <div class="composer-footer">
-          <input
-            type="text"
-            id="thread-media"
-            class="input-field media-input"
-            placeholder="Enlace externo opcional"
-          />
-          <button id="btn-publish" class="btn-primary">Publicar Hilo</button>
-        </div>
-      </section>
-
       <!-- Feed de Hilos Vivos -->
       <section class="feed-section">
         <div class="feed-heading">
           <div>
             <p class="feed-kicker">LA CONVERSACIÓN</p>
-            <h2>Hilos recientes</h2>
+            <h2 id="feed-heading-title">Hilos recientes</h2>
             <p id="feed-summary" class="feed-summary">Ideas que la comunidad está haciendo crecer.</p>
           </div>
           <div class="feed-tools">
@@ -253,6 +215,96 @@
   </nav>
 
   <aside id="message-toast-region" class="message-toast-region" aria-label="Mensajes nuevos" aria-live="polite" aria-relevant="additions"></aside>
+
+  <div id="create-post-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="composer-title-modal">
+    <section class="social-dialog create-post-dialog">
+      <section class="composer-card">
+        <div class="composer-heading">
+          <span class="composer-avatar">T</span>
+          <div>
+            <h2 id="composer-title-modal">Inicia un hilo</h2>
+            <p>Una idea puede ser el comienzo de algo grande.</p>
+          </div>
+          <button id="btn-close-create-post" class="btn-icon composer-close-button" type="button" aria-label="Cerrar compositor">✕</button>
+        </div>
+        <div class="composer-formats">
+          <button type="button" class="format-chip active" data-format="clip">⚡ Clip Corto</button>
+          <button type="button" class="format-chip" data-format="gallery">🖼️ Galería / Historia</button>
+          <button type="button" class="format-chip" data-format="long_video">🎬 Video Largo</button>
+        </div>
+
+        <input
+          type="text"
+          id="thread-title"
+          class="input-field"
+          placeholder="Título del hilo o tema que quieres abrir..."
+        />
+
+        <textarea
+          id="thread-body"
+          class="textarea-field"
+          rows="2"
+          placeholder="Comparte la idea inicial. Luego tú o la comunidad podrán profundizar en este mismo hilo..."
+        ></textarea>
+
+        <div class="attachment-row">
+          <label class="upload-button">
+            <input id="thread-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+            <span aria-hidden="true">＋</span> Adjuntar fotos o video
+          </label>
+          <p id="thread-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+        </div>
+        <div id="thread-file-selection" class="media-selection" aria-live="polite" hidden></div>
+
+        <div class="composer-footer">
+          <input
+            type="text"
+            id="thread-media"
+            class="input-field media-input"
+            placeholder="Enlace externo opcional"
+          />
+          <button id="btn-publish" class="btn-primary">Publicar Hilo</button>
+        </div>
+      </section>
+    </section>
+  </div>
+
+  <div id="story-create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="story-create-title">
+    <section class="social-dialog story-create-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">MOMENTOS QUE DURAN 24 HORAS</p><h2 id="story-create-title">Crear estado</h2></div>
+        <button id="btn-close-story-create" class="btn-icon" type="button" aria-label="Cerrar creación de estado">✕</button>
+      </header>
+      <form id="story-create-form" class="story-create-form">
+        <label for="story-text">¿Qué quieres compartir?</label>
+        <textarea id="story-text" class="textarea-field" maxlength="500" rows="4" placeholder="Comparte un momento con tu comunidad..."></textarea>
+        <div class="attachment-row">
+          <label class="upload-button">
+            <input id="story-media" class="upload-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime" />
+            <span aria-hidden="true">＋</span> Añadir una foto o video
+          </label>
+          <p class="upload-help">Un archivo · hasta 50 MB</p>
+        </div>
+        <div id="story-file-selection" class="media-selection" aria-live="polite" hidden></div>
+        <p id="story-create-message" class="auth-message" role="status"></p>
+        <button id="btn-publish-story" class="btn-primary" type="submit">Compartir estado</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="story-viewer-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Visor de estados">
+    <section class="story-viewer-dialog">
+      <button id="btn-close-story-viewer" class="btn-icon story-viewer-close" type="button" aria-label="Cerrar estados">✕</button>
+      <div id="story-viewer-progress" class="story-viewer-progress" aria-hidden="true"></div>
+      <header class="story-viewer-header">
+        <div id="story-viewer-author" class="story-viewer-author"></div>
+        <time id="story-viewer-time"></time>
+      </header>
+      <div id="story-viewer-content" class="story-viewer-content"></div>
+      <button id="btn-story-previous" class="story-viewer-nav story-viewer-previous" type="button" aria-label="Estado anterior">‹</button>
+      <button id="btn-story-next" class="story-viewer-nav story-viewer-next" type="button" aria-label="Siguiente estado">›</button>
+    </section>
+  </div>
 
   <!-- Modal para profundizar / responder dentro de un hilo -->
   <div id="reply-modal" class="modal hidden">
