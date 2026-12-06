@@ -69,6 +69,7 @@ const feedContainerEl = document.getElementById("feed-container");
 const replyModalEl = document.getElementById("reply-modal");
 const profileModalEl = document.getElementById("profile-modal");
 const profileContentEl = document.getElementById("profile-content");
+const creatorDashboardModalEl = document.getElementById("creator-dashboard-modal");
 const authModalEl = document.getElementById("auth-modal");
 const authFormEl = document.getElementById("auth-form");
 const messagesModalEl = document.getElementById("messages-modal");
@@ -709,6 +710,7 @@ function renderProfile(profile) {
   let actionHTML = "";
   if (profile.isCurrentUser && state.authEnabled) {
     actionHTML = `<div class="profile-actions">
+      <button id="btn-creator-dashboard" class="btn-outline" type="button">Panel de creador</button>
       <button id="btn-edit-profile" class="btn-primary" type="button">Editar perfil</button>
       <button id="btn-logout" class="btn-outline" type="button">Cerrar sesión</button>
     </div>`;
@@ -771,6 +773,8 @@ function renderProfile(profile) {
 
   const editButton = document.getElementById("btn-edit-profile");
   if (editButton) editButton.onclick = () => openProfileEditor(profile);
+  const creatorDashboardButton = document.getElementById("btn-creator-dashboard");
+  if (creatorDashboardButton) creatorDashboardButton.onclick = openCreatorDashboard;
   const logoutButton = document.getElementById("btn-logout");
   if (logoutButton) logoutButton.onclick = logout;
   const followButton = document.getElementById("btn-follow-profile");
@@ -936,6 +940,73 @@ async function openProfile(author) {
   }
 }
 
+function renderCreatorDashboard(summary) {
+  const content = document.getElementById("creator-dashboard-content");
+  const totals = summary.totals;
+  const recent = summary.last30Days;
+  const metrics = [
+    { label: "Seguidores", total: totals.followers, recent: recent.newFollowers, change: "nuevos" },
+    { label: "Hilos publicados", total: totals.threads, recent: recent.threads, change: "publicados" },
+    { label: "Me gusta recibidos", total: totals.likes, recent: recent.likes, change: "en el período" },
+    { label: "Respuestas recibidas", total: totals.replies, recent: recent.replies, change: "en el período" },
+  ];
+  const metricCards = metrics.map((metric) => `
+    <article class="creator-metric-card">
+      <span>${escapeHTML(metric.label)}</span>
+      <strong>${new Intl.NumberFormat("es").format(metric.total)}</strong>
+      <small>+${new Intl.NumberFormat("es").format(metric.recent)} ${escapeHTML(metric.change)} en ${summary.periodDays} días</small>
+    </article>
+  `).join("");
+  const topThreads = summary.topThreads.length
+    ? summary.topThreads.map((thread, index) => `
+      <article class="creator-top-thread">
+        <span class="creator-top-rank">${index + 1}</span>
+        <div class="creator-top-copy">
+          <strong>${escapeHTML(thread.title || "Hilo sin título")}</strong>
+          <small>${new Intl.NumberFormat("es").format(thread.likes)} me gusta · ${new Intl.NumberFormat("es").format(thread.replies)} respuestas</small>
+        </div>
+        <span class="creator-top-total">${new Intl.NumberFormat("es").format(thread.interactions)}<small>interacciones</small></span>
+      </article>
+    `).join("")
+    : '<p class="social-empty">Cuando publiques hilos, aquí verás cuáles generan más conversación.</p>';
+
+  content.innerHTML = `
+    <section class="creator-metric-grid" aria-label="Resumen de actividad">
+      ${metricCards}
+    </section>
+    <section class="creator-top-section">
+      <div class="creator-section-heading">
+        <div><p class="social-kicker">LO QUE CONECTA</p><h3>Hilos con más interacciones</h3></div>
+        <span>Top ${summary.topThreads.length}</span>
+      </div>
+      <div class="creator-top-list">${topThreads}</div>
+    </section>
+    <p class="creator-metrics-note">Las estadísticas muestran seguidores, me gusta y respuestas. Las impresiones y el alcance todavía no se registran en Nexa.</p>
+  `;
+}
+
+async function loadCreatorDashboard() {
+  const content = document.getElementById("creator-dashboard-content");
+  const refreshButton = document.getElementById("btn-refresh-creator-dashboard");
+  refreshButton.disabled = true;
+  content.innerHTML = '<p class="social-empty">Cargando tus estadísticas...</p>';
+  try {
+    const summary = await apiRequest("/api/creator/dashboard");
+    renderCreatorDashboard(summary);
+  } catch (error) {
+    content.innerHTML = `<p class="social-error">${escapeHTML(error.message)}</p>`;
+  } finally {
+    refreshButton.disabled = false;
+  }
+}
+
+async function openCreatorDashboard() {
+  if (!requireSocialAccount()) return;
+  profileModalEl.classList.add("hidden");
+  creatorDashboardModalEl.classList.remove("hidden");
+  await loadCreatorDashboard();
+}
+
 let peopleSearchTimer = null;
 let peopleSearchRequest = 0;
 
@@ -1090,6 +1161,137 @@ function showIncomingMessageToast(notification) {
   window.setTimeout(() => {
     if (toast.isConnected) dismissMessageToast(toast);
   }, 7000);
+}
+
+function urlBase64ToUint8Array(value) {
+  const padding = "=".repeat((4 - value.length % 4) % 4);
+  const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(window.atob(base64), (character) => character.charCodeAt(0));
+}
+
+async function refreshPushNotificationControls() {
+  const status = document.getElementById("push-notification-status");
+  const button = document.getElementById("btn-enable-push");
+  status.classList.remove("is-error");
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    button.hidden = true;
+    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
+    return;
+  }
+
+  button.hidden = false;
+  if (Notification.permission === "denied") {
+    button.disabled = true;
+    status.textContent = "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador.";
+    return;
+  }
+
+  button.disabled = false;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = registration ? await registration.pushManager.getSubscription() : null;
+    button.dataset.pushSubscribed = subscription ? "true" : "false";
+    if (subscription) {
+      button.textContent = "Desactivar avisos en este dispositivo";
+      status.textContent = "Los avisos están activos en este dispositivo.";
+      return;
+    }
+
+    button.textContent = "Activar avisos en este dispositivo";
+    try {
+      await apiRequest("/api/push/vapid-public-key");
+    } catch (error) {
+      button.disabled = true;
+      status.textContent = error.message;
+      status.classList.add("is-error");
+      return;
+    }
+    status.textContent = "Activa los avisos para recibir alertas aunque Nexa esté cerrada.";
+  } catch (error) {
+    console.error("No se pudo consultar la suscripción push:", error);
+    status.textContent = "No se pudo comprobar el estado de las notificaciones.";
+  }
+}
+
+async function enablePushNotifications() {
+  const status = document.getElementById("push-notification-status");
+  const button = document.getElementById("btn-enable-push");
+  button.disabled = true;
+  status.textContent = "";
+  status.classList.remove("is-error");
+  try {
+    if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+        !("PushManager" in window) || !("Notification" in window)) {
+      throw new Error("Las notificaciones requieren un navegador compatible y una conexión HTTPS.");
+    }
+
+    let permission = Notification.permission;
+    if (permission === "default") permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      throw new Error("Permite las notificaciones de Nexa en la configuración del navegador.");
+    }
+
+    const { publicKey } = await apiRequest("/api/push/vapid-public-key");
+    await navigator.serviceWorker.register("/service-worker.js");
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+
+    await apiRequest("/api/push/subscriptions", {
+      method: "POST",
+      body: JSON.stringify({ subscription: subscription.toJSON() }),
+    });
+    button.dataset.pushSubscribed = "true";
+    button.textContent = "Desactivar avisos en este dispositivo";
+    status.textContent = "Avisos activados en este dispositivo.";
+  } catch (error) {
+    status.textContent = error.message;
+    status.classList.add("is-error");
+    console.error("No se pudieron activar las notificaciones push:", error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function disablePushNotifications() {
+  const status = document.getElementById("push-notification-status");
+  const button = document.getElementById("btn-enable-push");
+  button.disabled = true;
+  status.classList.remove("is-error");
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = registration ? await registration.pushManager.getSubscription() : null;
+    if (subscription) {
+      await apiRequest("/api/push/subscriptions", {
+        method: "DELETE",
+        body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+      await subscription.unsubscribe();
+    }
+    button.dataset.pushSubscribed = "false";
+    button.textContent = "Activar avisos en este dispositivo";
+    status.textContent = "Avisos desactivados en este dispositivo.";
+  } catch (error) {
+    status.textContent = error.message;
+    status.classList.add("is-error");
+    console.error("No se pudieron desactivar las notificaciones push:", error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function togglePushNotifications() {
+  if (document.getElementById("btn-enable-push").dataset.pushSubscribed === "true") {
+    await disablePushNotifications();
+    return;
+  }
+  await enablePushNotifications();
 }
 
 function showNewMessageNotifications(items) {
@@ -1256,6 +1458,7 @@ async function loadNotifications(render = true) {
       follow: "empezó a seguirte",
       message: "te envió un mensaje",
       reply: "respondió a uno de tus hilos",
+      like: "indicó que le gusta tu hilo",
       friend_request: "te envió una solicitud de amistad",
       friend_accepted: "aceptó tu solicitud de amistad",
     };
@@ -1284,7 +1487,8 @@ async function loadNotifications(render = true) {
       } else if (notification.kind === "friend_request" || notification.kind === "friend_accepted") {
         notificationsModalEl.classList.add("hidden");
         await openProfile(notification.actorName);
-      } else if (notification.kind === "reply" && notification.payload?.threadId) {
+      } else if ((notification.kind === "reply" || notification.kind === "like") &&
+          notification.payload?.threadId) {
         notificationsModalEl.classList.add("hidden");
         state.currentFeed = "explore";
         state.searchQuery = "";
@@ -1309,6 +1513,7 @@ async function loadNotifications(render = true) {
 async function openNotifications() {
   if (!requireSocialAccount()) return;
   notificationsModalEl.classList.remove("hidden");
+  await refreshPushNotificationControls();
   document.getElementById("notifications-list").innerHTML =
     '<p class="social-empty">Cargando notificaciones...</p>';
   try {
@@ -1483,6 +1688,10 @@ async function shareThread(thread) {
 }
 
 document.getElementById("btn-close-profile").onclick = closeProfile;
+document.getElementById("btn-close-creator-dashboard").onclick = () => {
+  creatorDashboardModalEl.classList.add("hidden");
+};
+document.getElementById("btn-refresh-creator-dashboard").onclick = loadCreatorDashboard;
 document.getElementById("btn-my-profile").onclick = () => {
   if (state.currentUser) openProfile(state.currentUser.displayName);
   else if (state.authEnabled) openAuthModal("login");
@@ -1536,6 +1745,7 @@ messagesModalEl.addEventListener("click", (event) => {
   if (event.target === messagesModalEl) messagesModalEl.classList.add("hidden");
 });
 document.getElementById("btn-notifications").onclick = openNotifications;
+document.getElementById("btn-enable-push").onclick = togglePushNotifications;
 document.getElementById("btn-close-notifications").onclick = () => {
   notificationsModalEl.classList.add("hidden");
 };
@@ -1622,6 +1832,11 @@ document.getElementById("report-form").onsubmit = async (event) => {
 };
 profileModalEl.addEventListener("click", (event) => {
   if (event.target === profileModalEl) closeProfile();
+});
+creatorDashboardModalEl.addEventListener("click", (event) => {
+  if (event.target === creatorDashboardModalEl) {
+    creatorDashboardModalEl.classList.add("hidden");
+  }
 });
 
 async function logout() {
@@ -1894,7 +2109,9 @@ async function init() {
       state.savedThreadIds.clear();
     }
 
-    const sharedThreadId = new URLSearchParams(window.location.search).get("thread");
+    const urlParams = new URLSearchParams(window.location.search);
+    const sharedThreadId = urlParams.get("thread");
+    const liveStreamId = urlParams.get("live");
     if (sharedThreadId) {
       state.currentFeed = "explore";
       updateTabUI();
@@ -1909,6 +2126,13 @@ async function init() {
         sharedThread.classList.add("shared-highlight");
         sharedThread.scrollIntoView({ behavior: "smooth", block: "center" });
       }
+    }
+    if (liveStreamId) {
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("hilo:open-live-stream", {
+          detail: { streamId: liveStreamId },
+        }));
+      }, 0);
     }
   } catch (err) {
     console.error("Error inicializando app:", err);

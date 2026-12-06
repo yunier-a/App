@@ -2170,11 +2170,150 @@ body {
   width: min(620px, 100%);
 }
 
+.notifications-dialog .social-header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.push-notification-status {
+  margin: 0;
+  padding: 0 14px;
+  color: #766b7f;
+}
+
+.push-notification-status.is-error {
+  color: #b34061;
+}
+
 .notifications-list {
   display: grid;
   gap: 7px;
   overflow-y: auto;
   padding: 14px;
+}
+
+.creator-dashboard-dialog {
+  width: min(760px, 100%);
+}
+
+.creator-dashboard-content {
+  overflow-y: auto;
+  padding: 18px;
+}
+
+.creator-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.creator-metric-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 15px;
+  border: 1px solid #ebe4f3;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #fff, #faf6ff);
+}
+
+.creator-metric-card > span {
+  color: #746a80;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.creator-metric-card strong {
+  color: #7549c6;
+  font-size: 1.65rem;
+  line-height: 1;
+}
+
+.creator-metric-card small,
+.creator-top-copy small,
+.creator-top-total small,
+.creator-metrics-note {
+  color: #81778d;
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.creator-top-section {
+  margin-top: 24px;
+}
+
+.creator-section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.creator-section-heading h3 {
+  margin-top: 4px;
+  color: #352149;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.15rem;
+}
+
+.creator-section-heading > span {
+  color: #81778d;
+  font-size: 0.7rem;
+}
+
+.creator-top-list {
+  display: grid;
+  gap: 8px;
+}
+
+.creator-top-thread {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid #ebe4f3;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.creator-top-rank {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: #f1eafb;
+  color: #7549c6;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.creator-top-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.creator-top-copy strong {
+  overflow-wrap: anywhere;
+  color: #352149;
+  font-size: 0.82rem;
+}
+
+.creator-top-total {
+  display: grid;
+  justify-items: end;
+  color: #7549c6;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.creator-metrics-note {
+  margin-top: 16px;
 }
 
 .notification-item {
@@ -2335,6 +2474,31 @@ body {
 
   .social-dialog-header {
     padding: 13px;
+  }
+
+  .creator-dashboard-content {
+    padding: 12px;
+  }
+
+  .creator-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .creator-metric-card {
+    padding: 12px;
+  }
+
+  .creator-metric-card strong {
+    font-size: 1.4rem;
+  }
+
+  .notifications-dialog .social-dialog-header {
+    flex-wrap: wrap;
+  }
+
+  .notifications-dialog .social-header-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .social-header-actions .btn-outline {
@@ -5046,6 +5210,31 @@ body[data-theme="dark"] .media-selection {
 body[data-theme="dark"] .thread-actions,
 body[data-theme="dark"] .social-dialog-header {
   border-color: var(--border);
+}
+
+body[data-theme="dark"] .creator-metric-card,
+body[data-theme="dark"] .creator-top-thread {
+  border-color: var(--border);
+  background: #211e2c;
+}
+
+body[data-theme="dark"] .creator-metric-card > span,
+body[data-theme="dark"] .creator-metric-card small,
+body[data-theme="dark"] .creator-top-copy small,
+body[data-theme="dark"] .creator-top-total small,
+body[data-theme="dark"] .creator-metrics-note,
+body[data-theme="dark"] .creator-section-heading > span {
+  color: #a89db8;
+}
+
+body[data-theme="dark"] .creator-section-heading h3,
+body[data-theme="dark"] .creator-top-copy strong {
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .creator-top-rank {
+  background: #3a3150;
+  color: #d7c5ff;
 }
 
 body[data-theme="dark"] .modal {

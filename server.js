@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
+const webPush = require("web-push");
 for (const [variable, protocol] of [
   ["CLOUDINARY_URL", "cloudinary://"],
   ["CLOUDINARY_ACCOUNT_URL", "account://"],
@@ -24,6 +25,9 @@ const PORT = process.env.PORT || 3000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
 const TEMP_UPLOAD_DIR = path.join(os.tmpdir(), "el-hilo-vivo-uploads");
+const vapidPublicKey = process.env.VAPID_PUBLIC_KEY?.trim() || "";
+const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim() || "";
+const pushNotificationsEnabled = Boolean(vapidPublicKey && vapidPrivateKey);
 const SEASON_THEME_COLORS = {
   spring: "#3d7c2d",
   summer: "#0b75b5",
@@ -53,6 +57,16 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
 cloudinary.config();
 app.set("trust proxy", 1);
+
+if (pushNotificationsEnabled) {
+  webPush.setVapidDetails(
+    process.env.VAPID_SUBJECT?.trim() || "mailto:admin@nexa.app",
+    vapidPublicKey,
+    vapidPrivateKey
+  );
+} else if (vapidPublicKey || vapidPrivateKey) {
+  console.error("Configura VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY juntas para habilitar Web Push.");
+}
 
 const cloudConfig = cloudinary.config();
 const hasCloudinaryConfig = Boolean(
@@ -327,6 +341,52 @@ async function addNotification(userId, actorId, kind, payload = {}, database = p
   );
 }
 
+async function sendPushNotification(userId, kind, actorName, payload = {}) {
+  if (!pushNotificationsEnabled || !pool) return;
+
+  const messages = {
+    message: ["Nuevo mensaje en Nexa", `${actorName} te envió un mensaje.`],
+    reply: ["Nueva respuesta", `${actorName} respondió a uno de tus hilos.`],
+    follow: ["Nuevo seguidor", `${actorName} empezó a seguirte.`],
+    friend_request: ["Solicitud de amistad", `${actorName} quiere conectar contigo.`],
+    friend_accepted: ["Solicitud aceptada", `${actorName} aceptó tu solicitud de amistad.`],
+    live: ["Directo en vivo", `${actorName} comenzó un directo: ${payload.title || "En vivo"}.`],
+    like: ["Nuevo me gusta", `${actorName} indicó que le gusta tu hilo.`],
+  };
+  const [title, body] = messages[kind] || ["Nueva notificación", `${actorName} realizó una actividad en Nexa.`];
+
+  try {
+    const subscriptions = await pool.query(
+      "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1",
+      [userId]
+    );
+    await Promise.all(subscriptions.rows.map(async (subscription) => {
+      try {
+        await webPush.sendNotification({
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+        }, JSON.stringify({
+          title,
+          body,
+          url: payload.streamId
+            ? `/?live=${encodeURIComponent(payload.streamId)}`
+            : payload.threadId
+              ? `/?thread=${encodeURIComponent(payload.threadId)}`
+              : "/",
+        }));
+      } catch (error) {
+        if (error.statusCode === 404 || error.statusCode === 410) {
+          await pool.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [subscription.endpoint]);
+          return;
+        }
+        console.error("No se pudo enviar una notificación push:", error);
+      }
+    }));
+  } catch (error) {
+    console.error("No se pudieron cargar las suscripciones push:", error);
+  }
+}
+
 function receiveMedia(req, res, next) {
   mediaUpload.array("media", 10)(req, res, (error) => {
     if (!error) {
@@ -524,6 +584,69 @@ app.get("/api/auth/me", (req, res) => {
   res.json({ enabled: Boolean(pool), user: req.user || null });
 });
 
+app.get("/api/push/vapid-public-key", requireAuth, (_req, res) => {
+  if (!pool || !pushNotificationsEnabled) {
+    return res.status(503).json({ error: "Las notificaciones push no están configuradas en el servidor." });
+  }
+  return res.json({ publicKey: vapidPublicKey });
+});
+
+app.post("/api/push/subscriptions", requireAuth, async (req, res) => {
+  if (!pool || !pushNotificationsEnabled) {
+    return res.status(503).json({ error: "Las notificaciones push no están configuradas en el servidor." });
+  }
+  const subscription = req.body?.subscription;
+  if (!subscription || typeof subscription.endpoint !== "string" ||
+      typeof subscription.keys?.p256dh !== "string" || typeof subscription.keys?.auth !== "string" ||
+      subscription.endpoint.length > 2048 || subscription.keys.p256dh.length > 256 ||
+      subscription.keys.auth.length > 128) {
+    return res.status(400).json({ error: "La suscripción de notificaciones no es válida." });
+  }
+  try {
+    const endpointUrl = new URL(subscription.endpoint);
+    const allowedPushHost = endpointUrl.hostname === "fcm.googleapis.com" ||
+      endpointUrl.hostname.endsWith(".push.services.mozilla.com") ||
+      endpointUrl.hostname.endsWith(".push.apple.com") ||
+      endpointUrl.hostname.endsWith(".notify.windows.com");
+    if (endpointUrl.protocol !== "https:" || !allowedPushHost) {
+      return res.status(400).json({ error: "El endpoint de notificaciones no es compatible." });
+    }
+    await pool.query(
+      `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (endpoint) DO UPDATE
+       SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh,
+           auth = EXCLUDED.auth, updated_at = now()`,
+      [subscription.endpoint, req.user.id, subscription.keys.p256dh, subscription.keys.auth]
+    );
+    return res.status(201).json({ subscribed: true });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return res.status(400).json({ error: "El endpoint de notificaciones no es válido." });
+    }
+    console.error("No se pudo guardar la suscripción push:", error);
+    return res.status(500).json({ error: "No se pudo activar las notificaciones." });
+  }
+});
+
+app.delete("/api/push/subscriptions", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para gestionar notificaciones push." });
+  const endpoint = typeof req.body?.endpoint === "string" ? req.body.endpoint : "";
+  if (!endpoint || endpoint.length > 2048) {
+    return res.status(400).json({ error: "La suscripción de notificaciones no es válida." });
+  }
+  try {
+    const result = await pool.query(
+      "DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2",
+      [endpoint, req.user.id]
+    );
+    return res.json({ unsubscribed: result.rowCount > 0 });
+  } catch (error) {
+    console.error("No se pudo eliminar la suscripción push:", error);
+    return res.status(500).json({ error: "No se pudo desactivar las notificaciones." });
+  }
+});
+
 app.get("/api/live-streams", async (_req, res) => {
   if (!pool) {
     return res.status(503).json({ error: "Configura PostgreSQL para habilitar los directos." });
@@ -607,6 +730,9 @@ app.post("/api/live-streams", requireLiveKit, async (req, res) => {
         );
       }
       await client.query("COMMIT");
+      followers.rows.forEach((follower) => {
+        void sendPushNotification(follower.follower_id, "live", req.user.displayName, { streamId, title });
+      });
     } catch (error) {
       try {
         await client.query("ROLLBACK");
@@ -1144,6 +1270,99 @@ app.get("/api/profiles", async (req, res) => {
   return res.json(response);
 });
 
+app.get("/api/creator/dashboard", requireAuth, async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura PostgreSQL para usar el panel de creador." });
+  }
+
+  const recentSince = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const isRecent = (date) => {
+    const timestamp = Date.parse(date);
+    return Number.isFinite(timestamp) && timestamp >= recentSince;
+  };
+  const authoredThreads = state.threads.filter((thread) => thread.author === req.user.displayName);
+  const threadIds = authoredThreads.map((thread) => thread.id);
+  const repliesByThread = new Map();
+  let repliesReceived = 0;
+  let recentRepliesReceived = 0;
+
+  for (const thread of authoredThreads) {
+    const replies = (thread.posts || []).filter((post) => post.author !== req.user.displayName);
+    repliesByThread.set(thread.id, replies.length);
+    repliesReceived += replies.length;
+    recentRepliesReceived += replies.filter((post) => isRecent(post.createdAt || thread.createdAt)).length;
+  }
+
+  try {
+    const [followersResult, likesResult] = await Promise.all([
+      pool.query(
+        `SELECT count(*) AS total,
+                count(*) FILTER (WHERE created_at >= now() - interval '30 days') AS recent
+         FROM user_follows
+         WHERE followed_id = $1`,
+        [req.user.id]
+      ),
+      threadIds.length > 0
+        ? pool.query(
+          `SELECT thread_id, count(*) AS total,
+                  count(*) FILTER (WHERE created_at >= now() - interval '30 days') AS recent
+           FROM thread_likes
+           WHERE thread_id = ANY($1::text[]) AND user_id <> $2
+           GROUP BY thread_id`,
+          [threadIds, req.user.id]
+        )
+        : Promise.resolve({ rows: [] }),
+    ]);
+
+    const likesByThread = new Map(likesResult.rows.map((row) => [
+      row.thread_id,
+      { total: Number(row.total), recent: Number(row.recent) },
+    ]));
+    const likesReceived = Array.from(likesByThread.values())
+      .reduce((total, likes) => total + likes.total, 0);
+    const recentLikesReceived = Array.from(likesByThread.values())
+      .reduce((total, likes) => total + likes.recent, 0);
+    const topThreads = authoredThreads
+      .map((thread) => {
+        const likes = likesByThread.get(thread.id) || { total: 0, recent: 0 };
+        const replies = repliesByThread.get(thread.id) || 0;
+        return {
+          id: thread.id,
+          title: thread.title,
+          likes: likes.total,
+          replies,
+          interactions: likes.total + replies,
+          createdAt: thread.createdAt,
+        };
+      })
+      .sort((first, second) =>
+        second.interactions - first.interactions ||
+        Date.parse(second.createdAt) - Date.parse(first.createdAt)
+      )
+      .slice(0, 5);
+
+    return res.json({
+      periodDays: 30,
+      totals: {
+        followers: Number(followersResult.rows[0].total),
+        threads: authoredThreads.length,
+        likes: likesReceived,
+        replies: repliesReceived,
+      },
+      last30Days: {
+        newFollowers: Number(followersResult.rows[0].recent),
+        threads: authoredThreads.filter((thread) => isRecent(thread.createdAt)).length,
+        likes: recentLikesReceived,
+        replies: recentRepliesReceived,
+      },
+      topThreads,
+    });
+  } catch (error) {
+    console.error("No se pudo cargar el panel de creador:", error);
+    return res.status(500).json({ error: "No se pudieron cargar las estadísticas del creador." });
+  }
+});
+
 app.post("/api/profiles/:author/follow", requireAuth, async (req, res) => {
   if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para activar los seguimientos." });
   let client = null;
@@ -1176,6 +1395,9 @@ app.post("/api/profiles/:author/follow", requireAuth, async (req, res) => {
     }
     await client.query("COMMIT");
     inTransaction = false;
+    if (followed.rowCount > 0) {
+      void sendPushNotification(target.id, "follow", req.user.displayName);
+    }
     return res.json({ following: true });
   } catch (error) {
     if (client && inTransaction) {
@@ -1274,6 +1496,7 @@ app.post("/api/profiles/:author/friend-request", requireAuth, async (req, res) =
     await addNotification(target.id, req.user.id, "friend_request", {}, client);
     await client.query("COMMIT");
     inTransaction = false;
+    void sendPushNotification(target.id, "friend_request", req.user.displayName);
     return res.status(201).json({ friendshipStatus: "request_sent" });
   } catch (error) {
     if (client && inTransaction) {
@@ -1336,6 +1559,7 @@ app.patch("/api/profiles/:author/friend-request", requireAuth, async (req, res) 
     await addNotification(target.id, req.user.id, "friend_accepted", {}, client);
     await client.query("COMMIT");
     inTransaction = false;
+    void sendPushNotification(target.id, "friend_accepted", req.user.displayName);
     return res.json({ friendshipStatus: "friends" });
   } catch (error) {
     if (client && inTransaction) {
@@ -1643,6 +1867,7 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
   thread.posts.push(newPost);
   let client = null;
   let inTransaction = false;
+  let notificationRecipientId = null;
   try {
     if (pool) {
       const threadAuthor = await pool.query(
@@ -1654,8 +1879,9 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
       inTransaction = true;
       await persistState(state, client);
       if (threadAuthor.rowCount > 0 && threadAuthor.rows[0].id !== req.user.id) {
+        notificationRecipientId = threadAuthor.rows[0].id;
         await addNotification(
-          threadAuthor.rows[0].id,
+          notificationRecipientId,
           req.user.id,
           "reply",
           { threadId: thread.id },
@@ -1666,6 +1892,9 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
       inTransaction = false;
     } else {
       await persistState(state);
+    }
+    if (notificationRecipientId) {
+      void sendPushNotification(notificationRecipientId, "reply", req.user.displayName);
     }
   } catch (error) {
     if (inTransaction) {
@@ -1703,6 +1932,7 @@ app.post("/api/threads/:id/reactions", requireAuth, async (req, res) => {
   if (type === "insight" && pool && req.user) {
     let client = null;
     let liked = false;
+    let notificationRecipientId = null;
     try {
       client = await pool.connect();
       await client.query("BEGIN");
@@ -1716,6 +1946,20 @@ app.post("/api/threads/:id/reactions", requireAuth, async (req, res) => {
       if (added.rowCount > 0) {
         thread.reactions[type] += 1;
         liked = true;
+        const owner = await client.query(
+          "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+          [thread.author]
+        );
+        if (owner.rowCount > 0 && owner.rows[0].id !== req.user.id) {
+          notificationRecipientId = owner.rows[0].id;
+          await addNotification(
+            notificationRecipientId,
+            req.user.id,
+            "like",
+            { threadId: thread.id },
+            client
+          );
+        }
       } else {
         const removed = await client.query(
           "DELETE FROM thread_likes WHERE user_id = $1 AND thread_id = $2 RETURNING thread_id",
@@ -1725,6 +1969,9 @@ app.post("/api/threads/:id/reactions", requireAuth, async (req, res) => {
       }
       await persistState(state, client);
       await client.query("COMMIT");
+      if (notificationRecipientId) {
+        void sendPushNotification(notificationRecipientId, "like", req.user.displayName, { threadId: thread.id });
+      }
       return res.json({ ...thread.reactions, liked });
     } catch (error) {
       try {
@@ -2074,6 +2321,9 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
     } finally {
       client.release();
     }
+    recipients.forEach((recipient) => {
+      void sendPushNotification(recipient.id, "message", req.user.displayName);
+    });
     const message = result.rows[0];
     return res.status(201).json({
       id: message.id,
@@ -2315,6 +2565,10 @@ app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
 app.get("/live-stream.js", (_req, res) => res.sendFile(path.join(__dirname, "live-stream.js")));
 app.get("/seasonal-icons.js", (_req, res) => res.sendFile(path.join(__dirname, "seasonal-icons.js")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
+app.get("/service-worker.js", (_req, res) => {
+  res.set("Cache-Control", "no-cache");
+  res.sendFile(path.join(__dirname, "service-worker.js"));
+});
 app.get("/favicon.svg", (_req, res) => res.sendFile(path.join(__dirname, "favicon.svg")));
 app.get("/favicon-32.png", (_req, res) => res.sendFile(path.join(__dirname, "favicon-32.png")));
 app.get("/apple-touch-icon.png", (_req, res) => res.sendFile(path.join(__dirname, "apple-touch-icon.png")));

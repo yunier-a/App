@@ -301,10 +301,12 @@
       <header class="social-dialog-header">
         <div><p class="social-kicker">LO QUE PASA EN TU RED</p><h2 id="notifications-modal-title">Notificaciones</h2></div>
         <div class="social-header-actions">
+          <button id="btn-enable-push" class="btn-outline" type="button">Activar avisos en este dispositivo</button>
           <button id="btn-read-notifications" class="btn-outline" type="button">Marcar leídas</button>
           <button id="btn-close-notifications" class="btn-icon" type="button" aria-label="Cerrar notificaciones">✕</button>
         </div>
       </header>
+      <p id="push-notification-status" class="auth-message push-notification-status" role="status">Activa los avisos para recibir alertas aunque Nexa esté cerrada.</p>
       <div id="notifications-list" class="notifications-list">
         <p class="social-empty">Todavía no tienes notificaciones.</p>
       </div>
@@ -366,6 +368,24 @@
       </header>
       <div id="profile-content" class="profile-content">
         <div class="profile-loading"><span class="loading-indicator" aria-hidden="true"></span> Cargando perfil...</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="creator-dashboard-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="creator-dashboard-title">
+    <section class="social-dialog creator-dashboard-dialog">
+      <header class="social-dialog-header">
+        <div>
+          <p class="social-kicker">TU CONTENIDO Y TU COMUNIDAD</p>
+          <h2 id="creator-dashboard-title">Panel de creador</h2>
+        </div>
+        <div class="social-header-actions">
+          <button id="btn-refresh-creator-dashboard" class="btn-outline" type="button">Actualizar</button>
+          <button id="btn-close-creator-dashboard" class="btn-icon" type="button" aria-label="Cerrar panel de creador">✕</button>
+        </div>
+      </header>
+      <div id="creator-dashboard-content" class="creator-dashboard-content">
+        <p class="social-empty">Cargando tus estadísticas...</p>
       </div>
     </section>
   </div>
