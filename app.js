@@ -2,7 +2,7 @@ const DEFAULT_API_BASE_URL = "https://app-nrq8.onrender.com";
 const API_BASE_URL =
   new URLSearchParams(window.location.search).get("api") ||
   (window.location.protocol === "file:"
-    ? "http://localhost:3000"
+    ? DEFAULT_API_BASE_URL
     : ["localhost", "127.0.0.1"].includes(window.location.hostname) ||
       window.location.origin === DEFAULT_API_BASE_URL
       ? ""
@@ -55,6 +55,7 @@ const state = {
   currentUser: null,
   authMode: "login",
   activeConversationId: null,
+  activeConversationUpdatedAt: null,
   activeReport: null,
   seenMessageNotificationIds: new Set(),
   messageNotificationOwnerId: null,
@@ -89,6 +90,8 @@ const creatorDashboardModalEl = document.getElementById("creator-dashboard-modal
 const authModalEl = document.getElementById("auth-modal");
 const authFormEl = document.getElementById("auth-form");
 const messagesModalEl = document.getElementById("messages-modal");
+const messagesDialogEl = document.querySelector(".messages-dialog");
+const conversationHeadingContentEl = document.getElementById("conversation-heading-content");
 const notificationsModalEl = document.getElementById("notifications-modal");
 const reportModalEl = document.getElementById("report-modal");
 const messageToastRegionEl = document.getElementById("message-toast-region");
@@ -1424,6 +1427,26 @@ function updateNotificationBadge(count) {
   badge.hidden = count < 1;
 }
 
+function updateMessagesBadge(count) {
+  const badge = document.getElementById("messages-badge");
+  const button = document.getElementById("btn-messages");
+  if (!badge || !button) return;
+  const unread = Number(count) || 0;
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+  badge.hidden = unread < 1;
+  button.setAttribute(
+    "aria-label",
+    unread > 0 ? `Abrir mensajes, ${unread} sin leer` : "Abrir mensajes"
+  );
+}
+
+function countUnreadMessages(conversations) {
+  return conversations.reduce(
+    (total, conversation) => total + Number(conversation.unreadCount || 0),
+    0
+  );
+}
+
 function dismissMessageToast(toast) {
   toast.classList.add("is-dismissed");
   window.setTimeout(() => toast.remove(), 180);
@@ -1640,7 +1663,9 @@ function showNewMessageNotifications(items) {
   messageNotifications.slice().reverse().forEach((notification) => {
     if (state.seenMessageNotificationIds.has(notification.id)) return;
     state.seenMessageNotificationIds.add(notification.id);
-    if (!notification.readAt) showIncomingMessageToast(notification);
+    const viewingConversation = !messagesModalEl.classList.contains("hidden") &&
+      notification.payload?.conversationId === state.activeConversationId;
+    if (!notification.readAt && !viewingConversation) showIncomingMessageToast(notification);
   });
 
   if (state.seenMessageNotificationIds.size > 200) {
@@ -1650,15 +1675,14 @@ function showNewMessageNotifications(items) {
   }
 }
 
-async function loadConversations() {
-  const conversations = await apiRequest("/api/conversations");
+function renderConversationList(conversations) {
   const list = document.getElementById("conversation-list");
   document.getElementById("conversation-count").textContent = String(conversations.length);
   list.replaceChildren();
 
   if (conversations.length === 0) {
     list.innerHTML = '<p class="social-empty">Inicia una conversación desde el perfil de alguien.</p>';
-    return conversations;
+    return;
   }
 
   conversations.forEach((conversation) => {
@@ -1676,16 +1700,77 @@ async function loadConversations() {
     button.onclick = () => selectConversation(conversation);
     list.appendChild(button);
   });
+}
+
+async function loadConversations() {
+  const conversations = await apiRequest("/api/conversations");
+  updateMessagesBadge(countUnreadMessages(conversations));
+  renderConversationList(conversations);
   return conversations;
 }
 
+let messagingSyncToken = 0;
+
+async function syncMessageInbox() {
+  if (!state.authEnabled || !state.currentUser) {
+    updateMessagesBadge(0);
+    return;
+  }
+
+  const token = ++messagingSyncToken;
+  const conversations = await apiRequest("/api/conversations");
+  if (token !== messagingSyncToken) return;
+
+  updateMessagesBadge(countUnreadMessages(conversations));
+  const modalOpen = !messagesModalEl.classList.contains("hidden");
+  if (!modalOpen) return;
+
+  const active = conversations.find((item) => item.id === state.activeConversationId);
+  const hasNewerMessages = Boolean(
+    active?.updatedAt && active.updatedAt !== state.activeConversationUpdatedAt
+  );
+  renderConversationList(conversations);
+  if (!hasNewerMessages) {
+    if (active) state.activeConversationUpdatedAt = active.updatedAt || null;
+    return;
+  }
+
+  state.activeConversationUpdatedAt = active.updatedAt;
+  await loadMessages(active.id);
+  if (token !== messagingSyncToken) return;
+
+  try {
+    await apiRequest("/api/notifications/read", {
+      method: "PATCH",
+      body: JSON.stringify({ conversationId: active.id }),
+    });
+    await loadNotifications(false);
+  } catch (error) {
+    console.error("No se pudieron actualizar las notificaciones de mensajes:", error);
+  }
+
+  const refreshed = await apiRequest("/api/conversations");
+  if (token !== messagingSyncToken) return;
+  updateMessagesBadge(countUnreadMessages(refreshed));
+  renderConversationList(refreshed);
+  const refreshedActive = refreshed.find((item) => item.id === state.activeConversationId);
+  if (refreshedActive) state.activeConversationUpdatedAt = refreshedActive.updatedAt || null;
+}
+
 async function selectConversation(conversation) {
+  messagingSyncToken += 1;
   state.activeConversationId = conversation.id;
-  document.getElementById("conversation-heading").innerHTML =
-    `<strong>${escapeHTML(conversation.otherUserName)}</strong>`;
+  state.activeConversationUpdatedAt = conversation.updatedAt || null;
+  messagesDialogEl.classList.add("has-active-conversation");
+  conversationHeadingContentEl.innerHTML = `
+    <span class="conversation-avatar">${escapeHTML(getProfileInitials(conversation.otherUserName))}</span>
+    <div><strong>${escapeHTML(conversation.otherUserName)}</strong><small>Conversación privada</small></div>
+  `;
   document.getElementById("message-form").hidden = false;
   await loadMessages(conversation.id);
-  await loadConversations();
+  const conversations = await loadConversations();
+  const active = conversations.find((item) => item.id === conversation.id);
+  if (active) state.activeConversationUpdatedAt = active.updatedAt || null;
   try {
     await apiRequest("/api/notifications/read", {
       method: "PATCH",
@@ -1699,7 +1784,12 @@ async function selectConversation(conversation) {
 
 async function loadMessages(conversationId) {
   const messagesList = document.getElementById("messages-list");
-  messagesList.innerHTML = '<p class="social-empty">Cargando mensajes...</p>';
+  const distanceFromBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight;
+  const stickToBottom = distanceFromBottom < 80;
+  const previousScroll = messagesList.scrollTop;
+  if (!messagesList.querySelector(".message-bubble")) {
+    messagesList.innerHTML = '<p class="social-empty">Cargando mensajes...</p>';
+  }
   try {
     const messages = await apiRequest(
       `/api/conversations/${encodeURIComponent(conversationId)}/messages`
@@ -1727,7 +1817,7 @@ async function loadMessages(conversationId) {
     messagesList.querySelectorAll(".btn-message-report").forEach((button) => {
       button.onclick = () => openReportForm("message", button.dataset.reportId, "este mensaje");
     });
-    messagesList.scrollTop = messagesList.scrollHeight;
+    messagesList.scrollTop = stickToBottom ? messagesList.scrollHeight : previousScroll;
   } catch (error) {
     messagesList.innerHTML = `<p class="social-error">${escapeHTML(error.message)}</p>`;
   }
@@ -1754,12 +1844,19 @@ async function openMessages(recipientName = "", conversationId = "") {
       await selectConversation(selected);
     } else {
       state.activeConversationId = null;
-      document.getElementById("conversation-heading").innerHTML = "<strong>Elige una conversación</strong>";
+      state.activeConversationUpdatedAt = null;
+      messagesDialogEl.classList.remove("has-active-conversation");
+      conversationHeadingContentEl.innerHTML = `
+        <span class="conversation-empty-avatar" aria-hidden="true">✦</span>
+        <div><strong>Elige una conversación</strong><small>Tus mensajes aparecerán aquí.</small></div>
+      `;
       document.getElementById("messages-list").innerHTML =
         '<p class="social-empty">Tus mensajes aparecerán aquí.</p>';
       document.getElementById("message-form").hidden = true;
     }
   } catch (error) {
+    state.activeConversationUpdatedAt = null;
+    messagesDialogEl.classList.remove("has-active-conversation");
     document.getElementById("conversation-list").innerHTML =
       `<p class="social-error">${escapeHTML(error.message)}</p>`;
   }
@@ -2061,6 +2158,7 @@ authFormEl.onsubmit = async (event) => {
     await loadSavedThreads();
     try {
       await loadNotifications(false);
+      await syncMessageInbox();
     } catch (error) {
       console.error("No se pudo actualizar el contador de notificaciones:", error);
     }
@@ -2073,6 +2171,9 @@ authFormEl.onsubmit = async (event) => {
 document.getElementById("btn-messages").onclick = () => openMessages();
 document.getElementById("btn-close-messages").onclick = () => {
   messagesModalEl.classList.add("hidden");
+};
+document.getElementById("btn-conversation-back").onclick = () => {
+  messagesDialogEl.classList.remove("has-active-conversation");
 };
 messagesModalEl.addEventListener("click", (event) => {
   if (event.target === messagesModalEl) messagesModalEl.classList.add("hidden");
@@ -2106,8 +2207,14 @@ document.getElementById("btn-read-notifications").onclick = async () => {
     alert(`No se pudieron marcar como leídas: ${error.message}`);
   }
 };
+document.getElementById("message-body").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.currentTarget.form?.requestSubmit();
+});
 document.getElementById("message-form").onsubmit = async (event) => {
   event.preventDefault();
+  messagingSyncToken += 1;
   if (!requireSocialAccount() || !state.activeConversationId) return;
   const bodyInput = document.getElementById("message-body");
   const sendButton = event.currentTarget.querySelector("button[type=submit]");
@@ -2121,7 +2228,9 @@ document.getElementById("message-form").onsubmit = async (event) => {
     );
     bodyInput.value = "";
     await loadMessages(state.activeConversationId);
-    await loadConversations();
+    const conversations = await loadConversations();
+    const active = conversations.find((item) => item.id === state.activeConversationId);
+    state.activeConversationUpdatedAt = active?.updatedAt || null;
     try {
       await loadNotifications(false);
     } catch (error) {
@@ -2178,8 +2287,10 @@ async function logout() {
     state.currentUser = null;
     state.savedThreadIds.clear();
     state.activeConversationId = null;
+    state.activeConversationUpdatedAt = null;
     updateAccountButton();
     updateNotificationBadge(0);
+    updateMessagesBadge(0);
     messagesModalEl.classList.add("hidden");
     notificationsModalEl.classList.add("hidden");
     reportModalEl.classList.add("hidden");
@@ -2582,6 +2693,7 @@ async function init() {
       await loadSavedThreads();
       try {
         await loadNotifications(false);
+        await syncMessageInbox();
       } catch (error) {
         console.error("No se pudo cargar el contador de notificaciones:", error);
       }
@@ -2592,6 +2704,7 @@ async function init() {
     const urlParams = new URLSearchParams(window.location.search);
     const sharedThreadId = urlParams.get("thread");
     const liveStreamId = urlParams.get("live");
+    const sharedConversationId = urlParams.get("conversation");
     if (sharedThreadId) {
       state.currentFeed = "explore";
       updateTabUI();
@@ -2614,6 +2727,18 @@ async function init() {
         }));
       }, 0);
     }
+    if (sharedConversationId &&
+        state.currentUser &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sharedConversationId)) {
+      urlParams.delete("conversation");
+      const cleanedSearch = urlParams.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${cleanedSearch ? `?${cleanedSearch}` : ""}${window.location.hash}`
+      );
+      await openMessages("", sharedConversationId);
+    }
   } catch (err) {
     console.error("Error inicializando app:", err);
     activeCircleHeaderEl.textContent = "Sin conexión con el backend";
@@ -2625,18 +2750,25 @@ async function init() {
   }
 }
 
+function refreshAlertsAndMessages() {
+  return Promise.all([
+    loadNotifications(false).catch((error) => {
+      console.error("No se pudo actualizar el contador de notificaciones:", error);
+    }),
+    syncMessageInbox().catch((error) => {
+      console.error("No se pudieron revisar los mensajes nuevos:", error);
+    }),
+  ]);
+}
+
 window.setInterval(() => {
   if (!state.authEnabled || !state.currentUser || document.visibilityState === "hidden") return;
-  loadNotifications(false).catch((error) => {
-    console.error("No se pudo actualizar el contador de notificaciones:", error);
-  });
+  refreshAlertsAndMessages();
 }, 10000);
 
 document.addEventListener("visibilitychange", () => {
   if (!state.authEnabled || !state.currentUser || document.visibilityState !== "visible") return;
-  loadNotifications(false).catch((error) => {
-    console.error("No se pudieron revisar los mensajes nuevos:", error);
-  });
+  refreshAlertsAndMessages();
 });
 
 init();
