@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Nexa — Comunidad en movimiento</title>
+  <meta name="theme-color" content="#090e3a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Nexa" />
+  <script src="theme.js"></script>
+  <link rel="icon" type="image/png" sizes="32x32" href="seasonal-icons/nexa-winter-32.png?v=seasonal-icons-v1" />
+  <link rel="apple-touch-icon" sizes="180x180" href="seasonal-icons/nexa-winter-180.png?v=seasonal-icons-v1" />
+  <link rel="manifest" href="site.webmanifest" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="nexa-neon.css" />
+</head>
+<body>
+  <div class="app-shell" data-view="home">
+    <!-- Barra lateral de Círculos (Comunidades) -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">N</span>
+        <div>
+          <h1>Nexa</h1>
+          <span class="brand-caption">IDEAS QUE CONECTAN</span>
+        </div>
+      </div>
+
+      <p class="section-label"><span>Tus círculos</span><span id="circles-count" class="section-count">00</span></p>
+      <nav id="circles-list" class="circles-list"></nav>
+
+      <button id="btn-new-circle" class="btn-outline">+ Crear Círculo</button>
+
+      <div class="sidebar-note">
+        <span class="sidebar-note-mark">✳</span>
+        <p>Las buenas ideas<br />crecen en comunidad.</p>
+      </div>
+    </aside>
+
+    <!-- Área principal -->
+    <main class="main-content">
+      <header class="home-brandbar" aria-label="Nexa">
+        <span class="brand-icon" aria-hidden="true">N</span>
+        <div class="home-brand-copy">
+          <h1>Nexa</h1>
+          <p>Conecta, comparte y disfruta</p>
+        </div>
+      </header>
+
+      <header class="topbar">
+        <div class="feed-tabs">
+          <button class="tab-btn" data-feed="saved">Guardados</button>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="active-circle-badge" id="active-circle-header">
+            Cargando círculo...
+          </div>
+          <button id="btn-messages" class="toolbar-action" type="button" aria-label="Abrir mensajes">
+            <span aria-hidden="true">✉</span><span>Mensajes</span><span id="messages-badge" class="toolbar-badge" hidden>0</span>
+          </button>
+          <button id="btn-moderation" class="toolbar-action" type="button" aria-label="Abrir moderación" hidden>
+            <span aria-hidden="true">⚑</span><span>Moderación</span>
+          </button>
+          <button id="btn-notifications" class="toolbar-action" type="button" aria-label="Abrir notificaciones">
+            <span aria-hidden="true">♢</span><span>Alertas</span><span id="notifications-badge" class="toolbar-badge" hidden>0</span>
+          </button>
+          <button id="btn-live" class="toolbar-action live-toolbar-action" type="button" aria-label="Abrir directos en vivo">
+            <span class="live-indicator" aria-hidden="true"></span><span>En vivo</span>
+          </button>
+          <button id="btn-theme-toggle" class="toolbar-action theme-toggle" type="button" aria-label="Cambiar a modo oscuro" title="Cambiar a modo oscuro" aria-pressed="false">
+            <span class="theme-toggle-icon" aria-hidden="true">☾</span><span>Tema</span>
+          </button>
+          <button id="btn-my-profile" class="my-profile-button" type="button" aria-label="Abrir mi perfil">
+            <span class="my-profile-avatar">↗</span>
+            <span class="account-label">Entrar</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="stories-section" aria-labelledby="stories-title">
+        <div class="stories-heading">
+          <div>
+            <p class="feed-kicker">MOMENTOS DE TU RED</p>
+            <h2 id="stories-title">Estados</h2>
+          </div>
+          <p id="stories-status" class="stories-status" role="status" aria-live="polite"></p>
+        </div>
+        <div id="stories-list" class="stories-list" aria-label="Estados recientes">
+          <p class="social-empty">Cargando estados...</p>
+        </div>
+      </section>
+
+      <section class="people-search-section" aria-label="Buscar personas">
+        <p class="people-search-heading">Conoce personas de la comunidad</p>
+        <form id="people-search-form" class="people-search-form" role="search">
+          <label class="visually-hidden" for="people-search-input">Buscar personas por nombre</label>
+          <span class="people-search-icon" aria-hidden="true">⌕</span>
+          <input
+            id="people-search-input"
+            class="people-search-input"
+            type="search"
+            maxlength="40"
+            autocomplete="off"
+            placeholder="Buscar amigos por nombre..."
+          />
+          <button class="people-search-submit" type="submit">Buscar</button>
+        </form>
+        <div id="people-search-results" class="people-search-results" aria-live="polite" hidden></div>
+      </section>
+
+      <section class="welcome-panel">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span> TU ESPACIO COMUNITARIO</p>
+          <h2>Buenas ideas,<br /><span>mejores conversaciones.</span></h2>
+          <p class="welcome-copy">Comparte lo que sabes. Descubre lo que otros imaginan. Haz que cada hilo avance.</p>
+        </div>
+        <div class="welcome-art" aria-hidden="true">
+          <span class="art-orbit orbit-one"></span>
+          <span class="art-orbit orbit-two"></span>
+          <span class="art-spark">✳</span>
+          <span class="art-dot"></span>
+        </div>
+      </section>
+
+      <section class="stats-row" aria-label="Actividad de la comunidad">
+        <article class="stat-card">
+          <span class="stat-icon stat-icon-green">↗</span>
+          <div><p>Hilos abiertos</p><strong id="stat-thread-count">0</strong></div>
+          <span id="stat-thread-context" class="stat-caption">en este espacio</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon stat-icon-amber">✳</span>
+          <div><p>Aportes compartidos</p><strong id="stat-post-count">0</strong></div>
+          <span class="stat-caption">ideas en movimiento</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon stat-icon-blue">◉</span>
+          <div><p>Tus círculos</p><strong id="stat-circle-count">00</strong></div>
+          <span class="stat-caption">espacios para explorar</span>
+        </article>
+      </section>
+
+      <!-- Feed de Hilos Vivos -->
+      <section class="feed-section">
+        <div class="feed-heading">
+          <div>
+            <p class="feed-kicker">LA CONVERSACIÓN</p>
+            <h2 id="feed-heading-title">Hilos recientes</h2>
+            <p id="feed-summary" class="feed-summary">Ideas que la comunidad está haciendo crecer.</p>
+          </div>
+          <div class="feed-tools">
+            <label class="feed-search">
+              <span aria-hidden="true">⌕</span>
+              <input id="feed-search" type="search" placeholder="Buscar en los hilos..." aria-label="Buscar en los hilos" />
+              <kbd>/</kbd>
+            </label>
+            <label class="visually-hidden" for="feed-format-filter">Filtrar por formato</label>
+            <select id="feed-format-filter" class="feed-format-filter">
+              <option value="all">Todos los formatos</option>
+              <option value="clip">Clips</option>
+              <option value="gallery">Galerías</option>
+              <option value="long_video">Videos largos</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="content-grid">
+          <div id="feed-container" class="feed-container"></div>
+          <aside class="community-rail">
+            <section class="rail-card circle-summary-card">
+              <p class="rail-kicker">TU ESPACIO</p>
+              <div class="rail-circle-mark">✳</div>
+              <h3 id="rail-circle-name">Cargando círculo</h3>
+              <p id="rail-circle-description" class="rail-description">Las conversaciones empiezan con una idea.</p>
+              <div class="rail-divider"></div>
+              <div class="rail-metric">
+                <span>Hilos en el espacio</span>
+                <strong id="rail-thread-count">0</strong>
+              </div>
+              <div class="rail-metric">
+                <span>Respuestas de la comunidad</span>
+                <strong id="rail-reply-count">0</strong>
+              </div>
+            </section>
+            <section class="rail-card prompt-card">
+              <p class="rail-kicker">UN BUEN HILO</p>
+              <h3>Empieza con curiosidad.</h3>
+              <ul>
+                <li>Comparte algo que aprendiste.</li>
+                <li>Haz una pregunta concreta.</li>
+                <li>Añade contexto y deja espacio al diálogo.</li>
+              </ul>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <nav class="app-dock" aria-label="Navegación principal">
+    <button class="dock-item is-active" type="button" data-dock-action="home" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></svg>
+      <span>Inicio</span>
+    </button>
+    <button class="dock-item" type="button" data-dock-action="explore">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m15.8 8.2-2.2 5.4-5.4 2.2 2.2-5.4z" /></svg>
+      <span>Explorar</span>
+    </button>
+    <button class="dock-item dock-create" type="button" data-dock-action="create" aria-label="Crear publicación">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      <span>Crear</span>
+    </button>
+    <button class="dock-item" type="button" data-dock-action="notifications">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
+      <span>Notificaciones</span>
+    </button>
+    <button class="dock-item" type="button" data-dock-action="profile">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
+      <span>Perfil</span>
+    </button>
+  </nav>
+
+  <aside id="message-toast-region" class="message-toast-region" aria-label="Mensajes nuevos" aria-live="polite" aria-relevant="additions"></aside>
+
+  <div id="create-post-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="composer-title-modal">
+    <section class="social-dialog create-post-dialog">
+      <section class="composer-card">
+        <div class="composer-heading">
+          <span class="composer-avatar">T</span>
+          <div>
+            <h2 id="composer-title-modal">Inicia un hilo</h2>
+            <p>Una idea puede ser el comienzo de algo grande.</p>
+          </div>
+          <button id="btn-close-create-post" class="btn-icon composer-close-button" type="button" aria-label="Cerrar compositor">✕</button>
+        </div>
+        <div class="composer-formats">
+          <button type="button" class="format-chip active" data-format="clip">⚡ Clip Corto</button>
+          <button type="button" class="format-chip" data-format="gallery">🖼️ Galería / Historia</button>
+          <button type="button" class="format-chip" data-format="long_video">🎬 Video Largo</button>
+        </div>
+
+        <input
+          type="text"
+          id="thread-title"
+          class="input-field"
+          placeholder="Título del hilo o tema que quieres abrir..."
+        />
+
+        <textarea
+          id="thread-body"
+          class="textarea-field"
+          rows="2"
+          placeholder="Comparte la idea inicial. Luego tú o la comunidad podrán profundizar en este mismo hilo..."
+        ></textarea>
+
+        <div class="attachment-row">
+          <label class="upload-button">
+            <input id="thread-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+            <span aria-hidden="true">＋</span> Adjuntar fotos o video
+          </label>
+          <p id="thread-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+        </div>
+        <div id="thread-file-selection" class="media-selection" aria-live="polite" hidden></div>
+
+        <div class="composer-footer">
+          <input
+            type="text"
+            id="thread-media"
+            class="input-field media-input"
+            placeholder="Enlace externo opcional"
+          />
+          <button id="btn-publish" class="btn-primary">Publicar Hilo</button>
+        </div>
+      </section>
+    </section>
+  </div>
+
+  <div id="story-create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="story-create-title">
+    <section class="social-dialog story-create-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">MOMENTOS QUE DURAN 24 HORAS</p><h2 id="story-create-title">Crear estado</h2></div>
+        <button id="btn-close-story-create" class="btn-icon" type="button" aria-label="Cerrar creación de estado">✕</button>
+      </header>
+      <form id="story-create-form" class="story-create-form">
+        <label for="story-text">¿Qué quieres compartir?</label>
+        <textarea id="story-text" class="textarea-field" maxlength="500" rows="4" placeholder="Comparte un momento con tu comunidad..."></textarea>
+        <div class="attachment-row">
+          <label class="upload-button">
+            <input id="story-media" class="upload-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime" />
+            <span aria-hidden="true">＋</span> Añadir una foto o video
+          </label>
+          <p class="upload-help">Un archivo · hasta 50 MB</p>
+        </div>
+        <div id="story-file-selection" class="media-selection" aria-live="polite" hidden></div>
+        <p id="story-create-message" class="auth-message" role="status"></p>
+        <button id="btn-publish-story" class="btn-primary" type="submit">Compartir estado</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="story-viewer-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Visor de estados">
+    <section class="story-viewer-dialog">
+      <button id="btn-close-story-viewer" class="btn-icon story-viewer-close" type="button" aria-label="Cerrar estados">✕</button>
+      <div id="story-viewer-progress" class="story-viewer-progress" aria-hidden="true"></div>
+      <header class="story-viewer-header">
+        <div id="story-viewer-author" class="story-viewer-author"></div>
+        <time id="story-viewer-time"></time>
+      </header>
+      <div id="story-viewer-content" class="story-viewer-content"></div>
+      <button id="btn-story-previous" class="story-viewer-nav story-viewer-previous" type="button" aria-label="Estado anterior">‹</button>
+      <button id="btn-story-next" class="story-viewer-nav story-viewer-next" type="button" aria-label="Siguiente estado">›</button>
+    </section>
+  </div>
+
+  <!-- Modal para profundizar / responder dentro de un hilo -->
+  <div id="reply-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-thread-title">Continuar la conversación</h3>
+        <button id="btn-close-modal" class="btn-icon">✕</button>
+      </div>
+
+      <div class="composer-formats">
+        <button type="button" class="reply-format-chip active" data-format="clip">⚡ Responder con Clip</button>
+        <button type="button" class="reply-format-chip" data-format="gallery">🖼️ Sumar Galería</button>
+        <button type="button" class="reply-format-chip" data-format="long_video">🎬 Profundizar (Video Largo)</button>
+      </div>
+
+      <textarea
+        id="reply-body"
+        class="textarea-field"
+        rows="3"
+        placeholder="Aporta contexto, una respuesta en clip o una explicación profunda..."
+      ></textarea>
+
+      <div class="attachment-row">
+        <label class="upload-button">
+          <input id="reply-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+          <span aria-hidden="true">＋</span> Adjuntar fotos o video
+        </label>
+        <p id="reply-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+      </div>
+      <div id="reply-file-selection" class="media-selection" aria-live="polite" hidden></div>
+
+      <div class="modal-actions">
+        <button id="btn-submit-reply" class="btn-primary">Añadir al Hilo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="messages-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="messages-modal-title">
+    <section class="social-dialog messages-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">CONVERSACIONES PRIVADAS</p><h2 id="messages-modal-title">Mensajes</h2></div>
+        <button id="btn-close-messages" class="btn-icon" type="button" aria-label="Cerrar mensajes">✕</button>
+      </header>
+      <div class="messages-layout">
+        <aside class="conversation-sidebar">
+          <div class="conversation-sidebar-heading">
+            <div><strong>Tus conversaciones</strong><span>Mensajes privados de Nexa</span></div>
+            <span id="conversation-count">0</span>
+          </div>
+          <div id="conversation-list" class="conversation-list">
+            <p class="social-empty">Inicia una conversación desde el perfil de alguien.</p>
+          </div>
+        </aside>
+        <section class="conversation-panel" aria-label="Conversación seleccionada">
+          <div id="conversation-heading" class="conversation-heading">
+            <button id="btn-conversation-back" class="conversation-back-button" type="button" aria-label="Volver a tus conversaciones">‹</button>
+            <div id="conversation-heading-content" class="conversation-heading-content">
+              <span class="conversation-empty-avatar" aria-hidden="true">✦</span>
+              <div><strong>Elige una conversación</strong><small>Tus mensajes aparecerán aquí.</small></div>
+            </div>
+          </div>
+          <div id="messages-list" class="messages-list">
+            <p class="social-empty">Tus mensajes aparecerán aquí.</p>
+          </div>
+          <form id="message-form" class="message-form" hidden>
+            <label class="visually-hidden" for="message-body">Escribe un mensaje</label>
+            <textarea id="message-body" maxlength="2000" rows="2" placeholder="Escribe un mensaje..." required></textarea>
+            <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje">
+              <span aria-hidden="true">➤</span>
+            </button>
+          </form>
+        </section>
+      </div>
+    </section>
+  </div>
+
+  <div id="notifications-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="notifications-modal-title">
+    <section class="social-dialog notifications-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">LO QUE PASA EN TU RED</p><h2 id="notifications-modal-title">Notificaciones</h2></div>
+        <div class="social-header-actions">
+          <button id="btn-enable-push" class="btn-outline" type="button">Activar avisos en este dispositivo</button>
+          <button id="btn-read-notifications" class="btn-outline" type="button">Marcar leídas</button>
+          <button id="btn-close-notifications" class="btn-icon" type="button" aria-label="Cerrar notificaciones">✕</button>
+        </div>
+      </header>
+      <p id="push-notification-status" class="auth-message push-notification-status" role="status">Activa los avisos para recibir alertas aunque Nexa esté cerrada.</p>
+      <div id="notifications-list" class="notifications-list">
+        <p class="social-empty">Todavía no tienes notificaciones.</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="report-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="report-modal-title">
+    <section class="modal-card report-card">
+      <header class="modal-header">
+        <h2 id="report-modal-title">Reportar contenido</h2>
+        <button id="btn-close-report" class="btn-icon" type="button" aria-label="Cerrar reporte">✕</button>
+      </header>
+      <p class="auth-intro">El reporte será revisado por el equipo de moderación. No se avisará a la persona reportada.</p>
+      <form id="report-form" class="auth-form">
+        <label for="report-reason">Motivo</label>
+        <select id="report-reason" class="input-field" required>
+          <option value="">Selecciona un motivo</option>
+          <option value="spam">Spam o contenido engañoso</option>
+          <option value="harassment">Acoso o comportamiento abusivo</option>
+          <option value="inappropriate">Contenido inapropiado</option>
+          <option value="impersonation">Suplantación de identidad</option>
+          <option value="other">Otro</option>
+        </select>
+        <label for="report-details">Detalles (opcional)</label>
+        <textarea id="report-details" class="textarea-field" maxlength="1000" rows="4" placeholder="Añade contexto útil para la revisión..."></textarea>
+        <p id="report-message" class="auth-message" role="status"></p>
+        <button id="report-submit" class="btn-primary" type="submit">Enviar reporte</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="moderation-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="moderation-modal-title">
+    <section class="social-dialog moderation-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">CUIDADO DE LA COMUNIDAD</p><h2 id="moderation-modal-title">Revisión de reportes</h2></div>
+        <div class="social-header-actions">
+          <label class="visually-hidden" for="moderation-status-filter">Filtrar reportes por estado</label>
+          <select id="moderation-status-filter" class="feed-format-filter">
+            <option value="open">Pendientes</option>
+            <option value="reviewing">En revisión</option>
+            <option value="resolved">Resueltos</option>
+            <option value="dismissed">Descartados</option>
+            <option value="all">Todos</option>
+          </select>
+          <button id="btn-close-moderation" class="btn-icon" type="button" aria-label="Cerrar moderación">✕</button>
+        </div>
+      </header>
+      <div id="moderation-reports-list" class="moderation-reports-list">
+        <p class="social-empty">Los reportes aparecerán aquí.</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="profile-modal" class="modal profile-modal hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-heading">
+    <section class="profile-dialog">
+      <header class="profile-modal-bar">
+        <h2 id="profile-modal-heading">Perfil de la comunidad</h2>
+        <button id="btn-close-profile" class="btn-icon" type="button" aria-label="Cerrar perfil">✕</button>
+      </header>
+      <div id="profile-content" class="profile-content">
+        <div class="profile-loading"><span class="loading-indicator" aria-hidden="true"></span> Cargando perfil...</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="creator-dashboard-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="creator-dashboard-title">
+    <section class="social-dialog creator-dashboard-dialog">
+      <header class="social-dialog-header">
+        <div>
+          <p class="social-kicker">TU CONTENIDO Y TU COMUNIDAD</p>
+          <h2 id="creator-dashboard-title">Panel de creador</h2>
+        </div>
+        <div class="social-header-actions">
+          <button id="btn-refresh-creator-dashboard" class="btn-outline" type="button">Actualizar</button>
+          <button id="btn-close-creator-dashboard" class="btn-icon" type="button" aria-label="Cerrar panel de creador">✕</button>
+        </div>
+      </header>
+      <div id="creator-dashboard-content" class="creator-dashboard-content">
+        <p class="social-empty">Cargando tus estadísticas...</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <section class="modal-card auth-card">
+      <header class="modal-header">
+        <h2 id="auth-modal-title">Qué bueno verte</h2>
+        <button id="btn-close-auth" class="btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <p class="auth-intro">Tu cuenta mantiene tus publicaciones, perfil y guardados sincronizados.</p>
+      <form id="auth-form" class="auth-form">
+        <label id="auth-display-name-label" for="auth-display-name" hidden>Nombre visible</label>
+        <input id="auth-display-name" class="input-field" type="text" minlength="2" maxlength="40" autocomplete="nickname" placeholder="¿Cómo te llamamos?" hidden />
+        <label for="auth-email">Correo electrónico</label>
+        <input id="auth-email" class="input-field" type="email" maxlength="254" autocomplete="email" required />
+        <label for="auth-password">Contraseña</label>
+        <input id="auth-password" class="input-field" type="password" minlength="8" maxlength="128" autocomplete="current-password" required />
+        <p id="auth-message" class="auth-message" role="alert"></p>
+        <button id="auth-submit" class="btn-primary" type="submit">Iniciar sesión</button>
+      </form>
+      <button id="auth-switch" class="auth-switch" type="button">Crear cuenta nueva</button>
+    </section>
+  </div>
+
+  <div id="live-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="live-modal-title">
+    <section class="live-modal-card">
+      <header class="modal-header live-modal-header">
+        <div>
+          <p class="social-kicker">ENCUENTRA A TU COMUNIDAD</p>
+          <h2 id="live-modal-title">Directos en vivo</h2>
+        </div>
+        <button id="btn-close-live" class="btn-icon" type="button" aria-label="Cerrar directos">✕</button>
+      </header>
+
+      <p id="live-status" class="live-status" role="status"></p>
+
+      <div id="live-browse-view" class="live-browse-view">
+        <form id="live-start-form" class="live-start-form">
+          <label for="live-title">¿De qué tratará tu directo?</label>
+          <div class="live-start-row">
+            <input id="live-title" class="input-field" type="text" maxlength="100" placeholder="Ponle un título" required />
+            <button id="btn-start-live" class="btn-primary" type="submit">Iniciar directo</button>
+          </div>
+          <p class="live-form-note">Al iniciar, tu navegador pedirá permiso para usar la cámara y el micrófono.</p>
+        </form>
+
+        <section class="live-list-section" aria-labelledby="live-list-title">
+          <div class="live-list-heading">
+            <h3 id="live-list-title">Ahora en vivo</h3>
+            <button id="btn-refresh-live" class="live-refresh-button" type="button">Actualizar</button>
+          </div>
+          <div id="live-list" class="live-list">
+            <p class="live-empty">Buscando directos...</p>
+          </div>
+        </section>
+      </div>
+
+      <div id="live-active-view" class="live-active-view" hidden>
+        <section class="live-theater" aria-label="Transmisión en vivo">
+          <div id="live-stage" class="live-stage" hidden>
+            <div id="live-video-container" class="live-video-container"></div>
+            <p id="live-video-placeholder" class="live-video-placeholder">Conectando al directo...</p>
+            <div id="live-audio-container" class="live-audio-container" aria-hidden="true"></div>
+          </div>
+          <header class="live-stage-topbar">
+            <div class="live-stage-title">
+              <span class="live-badge"><span class="live-indicator"></span> EN VIVO</span>
+              <h2 id="live-active-title"></h2>
+              <p id="live-host-name"></p>
+            </div>
+            <button id="btn-close-live-active" class="live-close-button" type="button" aria-label="Cerrar directo">✕</button>
+          </header>
+          <div id="live-reaction-floats" class="live-reaction-floats" aria-hidden="true"></div>
+          <section id="live-controls" class="live-controls" hidden aria-label="Controles del directo">
+            <div id="live-host-controls" class="live-control-actions" hidden>
+              <button id="btn-live-camera" class="btn-secondary" type="button">Apagar cámara</button>
+              <button id="btn-live-microphone" class="btn-secondary" type="button">Silenciar micrófono</button>
+              <button id="btn-end-live" class="btn-danger" type="button">Finalizar directo</button>
+            </div>
+            <div id="live-viewer-controls" class="live-control-actions" hidden>
+              <button id="btn-leave-live" class="btn-secondary" type="button">Salir del directo</button>
+            </div>
+          </section>
+        </section>
+
+        <aside class="live-chat-panel" aria-label="Chat y reacciones en vivo">
+          <header class="live-chat-header">
+            <div>
+              <h3>Chat en vivo</h3>
+              <p id="live-viewer-count">Conectando a la comunidad…</p>
+            </div>
+          </header>
+          <div class="live-reaction-bar" role="group" aria-label="Agradece el directo">
+            <button class="live-reaction-button" type="button" data-live-reaction="like" aria-label="Me gusta">❤️ <span>Me gusta</span></button>
+            <button class="live-reaction-button" type="button" data-live-reaction="applause" aria-label="Aplaudir">👏 <span>Aplaudir</span></button>
+            <button class="live-reaction-button" type="button" data-live-reaction="thanks" aria-label="Dar las gracias">🙏 <span>Gracias</span></button>
+            <button class="live-reaction-button" type="button" data-live-reaction="fire" aria-label="Me encanta">🔥 <span>Me encanta</span></button>
+          </div>
+          <div id="live-chat-messages" class="live-chat-messages" role="log" aria-live="polite" aria-relevant="additions">
+            <p class="live-chat-empty">Saluda y comparte lo que te parezca interesante.</p>
+          </div>
+          <form id="live-chat-form" class="live-chat-form">
+            <label class="visually-hidden" for="live-chat-input">Escribe un comentario en el directo</label>
+            <input id="live-chat-input" type="text" maxlength="500" placeholder="Escribe un comentario…" autocomplete="off" />
+            <button id="live-chat-send" type="submit" aria-label="Enviar comentario">➤</button>
+          </form>
+          <p class="live-chat-note">Conversa con respeto. Tus comentarios se comparten con quienes están en el directo.</p>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <script src="seasonal-icons.js?v=seasonal-icons-v1"></script>
+  <script src="app.js"></script>
+  <script type="module" src="live-stream.js"></script>
+</body>
+</html>
