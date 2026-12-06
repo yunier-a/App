@@ -4280,51 +4280,99 @@ button:focus-visible {
 @media (max-width: 700px) {
   #live-modal.is-connected .live-active-view {
     --live-chat-width: 0px;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    position: relative;
+    display: block;
   }
 
   #live-modal.is-connected .live-status {
-    top: calc(env(safe-area-inset-top) + 70px);
+    top: calc(env(safe-area-inset-top) + 112px);
     right: 12px;
     left: 12px;
   }
 
+  .live-theater {
+    position: absolute;
+    inset: 0;
+  }
+
   .live-chat-panel {
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    border-left: 0;
+    position: absolute;
+    z-index: 6;
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom) + 10px);
+    left: 12px;
+    height: min(42dvh, 350px);
+    max-height: calc(100% - 150px);
+    min-height: 0;
+    border: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(8, 9, 13, 0.08) 0%,
+      rgba(8, 9, 13, 0.64) 38%,
+      rgba(8, 9, 13, 0.9) 100%
+    );
+    pointer-events: none;
+  }
+
+  .live-chat-panel > * {
+    pointer-events: auto;
   }
 
   .live-chat-header {
-    min-height: 50px;
-    padding: 8px 12px;
+    min-height: 38px;
+    padding: 3px 5px 6px;
+    border: 0;
+  }
+
+  .live-chat-header h3 {
+    font-size: 0.78rem;
+  }
+
+  .live-chat-header p {
+    margin-top: 2px;
+    font-size: 0.6rem;
   }
 
   .live-reaction-bar {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
-    padding: 7px 9px;
+    gap: 4px;
+    padding: 5px 0;
+    border: 0;
   }
 
   .live-reaction-button {
-    min-height: 34px;
-    gap: 3px;
-    padding: 5px 3px;
-    font-size: 0.66rem;
+    min-height: 32px;
+    gap: 2px;
+    padding: 4px 2px;
+    font-size: clamp(0.54rem, 2.4vw, 0.64rem);
   }
 
   .live-chat-messages {
-    gap: 9px;
-    padding: 10px 12px;
+    gap: 7px;
+    padding: 7px 5px;
+  }
+
+  .live-chat-empty {
+    margin: 0;
+    max-width: 100%;
+    text-align: left;
+  }
+
+  .live-chat-message-heading strong {
+    font-size: 0.66rem;
+  }
+
+  .live-chat-message > p {
+    font-size: 0.72rem;
   }
 
   .live-chat-form {
-    margin-right: 9px;
-    margin-left: 9px;
+    margin: 4px 0 0;
+    background: rgba(25, 22, 31, 0.88);
   }
 
   .live-chat-note {
-    margin-bottom: calc(7px + env(safe-area-inset-bottom));
+    display: none;
   }
 
   .live-stage-topbar {
@@ -4337,8 +4385,11 @@ button:focus-visible {
   }
 
   .live-theater .live-controls {
-    bottom: calc(env(safe-area-inset-bottom) + 10px);
+    top: calc(env(safe-area-inset-top) + 158px);
+    right: 12px;
+    bottom: auto;
     left: 12px;
+    max-width: none;
   }
 
   .live-theater .live-control-actions {
