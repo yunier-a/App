@@ -1768,6 +1768,50 @@ body {
   margin: 0 18px 16px;
 }
 
+.profile-actions .btn-outline {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 14px;
+  border: 1px solid #d4c6e7;
+  border-radius: 999px;
+  background: #fff;
+  color: #5a3e83;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.profile-actions .btn-outline:hover:not(:disabled) {
+  border-color: #aa8ccc;
+  background: #f7f1ff;
+  color: #452b6e;
+}
+
+.profile-actions .btn-outline:focus-visible,
+.profile-actions .btn-primary:focus-visible {
+  outline: 3px solid rgba(121, 82, 197, 0.3);
+  outline-offset: 2px;
+}
+
+.profile-actions #btn-block-profile {
+  border-color: #edc3cb;
+  background: #fff8f9;
+  color: #a33e52;
+}
+
+.profile-actions #btn-block-profile:hover:not(:disabled) {
+  border-color: #d98b9a;
+  background: #fff0f2;
+  color: #872d40;
+}
+
+.profile-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .profile-friend-status {
   display: inline-flex;
   align-items: center;
