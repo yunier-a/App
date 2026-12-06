@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -28,13 +29,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,6 +162,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val RENDER_SERVER_URL = "https://app-nrq8.onrender.com"
 private const val LOCAL_SERVER_URL = "http://10.0.2.2:3000"
 private const val LOCAL_ASSET_URL = "file:///android_asset/index.html"
 
@@ -168,7 +177,9 @@ fun NexaAppScreen(
     var progress by remember { mutableFloatStateOf(0f) }
     var hasError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
-    var currentTargetUrl by remember { mutableStateOf(LOCAL_SERVER_URL) }
+    var currentTargetUrl by remember { mutableStateOf(RENDER_SERVER_URL) }
+    var showCustomUrlDialog by remember { mutableStateOf(false) }
+    var customUrlInput by remember { mutableStateOf(RENDER_SERVER_URL) }
 
     BackHandler(enabled = canGoBack) {
         webViewRef?.goBack()
@@ -186,6 +197,10 @@ fun NexaAppScreen(
             AndroidView(
                 factory = { context ->
                     WebView(context).apply {
+                        val cookieManager = CookieManager.getInstance()
+                        cookieManager.setAcceptCookie(true)
+                        cookieManager.setAcceptThirdPartyCookies(this, true)
+
                         val assetLoader = WebViewAssetLoader.Builder()
                             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
                             .build()
@@ -223,7 +238,12 @@ fun NexaAppScreen(
                                 super.onReceivedError(view, request, error)
                                 if (request?.isForMainFrame == true) {
                                     hasError = true
-                                    errorMessage = error?.description?.toString() ?: "No se pudo conectar al servidor."
+                                    val description = error?.description?.toString().orEmpty()
+                                    errorMessage = if (currentTargetUrl.contains("onrender.com")) {
+                                        "No se pudo conectar a Render ($description).\nSi el servidor gratuito estaba dormido, puede tardar 30-40 segundos en encender."
+                                    } else {
+                                        "No se pudo conectar al servidor ($description)."
+                                    }
                                     isLoading = false
                                 }
                             }
@@ -306,13 +326,13 @@ fun NexaAppScreen(
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Ideas que conectan",
                             fontSize = 14.sp,
                             color = Color(0xFFA0A7CC)
                         )
-                        Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(modifier = Modifier.height(28.dp))
                         Text(
                             text = "No se pudo conectar con el servidor",
                             fontSize = 18.sp,
@@ -322,26 +342,47 @@ fun NexaAppScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = errorMessage.ifBlank { "Asegúrate de que el backend de Nexa esté en ejecución (npm start en puerto 3000)." },
+                            text = errorMessage.ifBlank { "Comprueba tu conexión a Internet o que el backend en Render esté activo." },
                             fontSize = 14.sp,
                             color = Color(0xFFC7CBDD),
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(modifier = Modifier.height(28.dp))
+
                         Button(
+                            onClick = {
+                                hasError = false
+                                isLoading = true
+                                currentTargetUrl = RENDER_SERVER_URL
+                                webViewRef?.loadUrl(RENDER_SERVER_URL)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF6C5CE7)
+                            ),
+                            modifier = Modifier.fillMaxWidth(0.85f)
+                        ) {
+                            Text("Reintentar servidor en Render")
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedButton(
                             onClick = {
                                 hasError = false
                                 isLoading = true
                                 currentTargetUrl = LOCAL_SERVER_URL
                                 webViewRef?.loadUrl(LOCAL_SERVER_URL)
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF6C5CE7)
-                            )
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color(0xFF00F2FE)
+                            ),
+                            modifier = Modifier.fillMaxWidth(0.85f)
                         ) {
-                            Text("Reintentar servidor local")
+                            Text("Servidor local (10.0.2.2:3000)")
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
                         OutlinedButton(
                             onClick = {
                                 hasError = false
@@ -350,13 +391,81 @@ fun NexaAppScreen(
                                 webViewRef?.loadUrl(LOCAL_ASSET_URL)
                             },
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = Color(0xFF00F2FE)
-                            )
+                                contentColor = Color(0xFFA855F7)
+                            ),
+                            modifier = Modifier.fillMaxWidth(0.85f)
                         ) {
                             Text("Cargar interfaz fuera de línea (Demo)")
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        TextButton(
+                            onClick = { showCustomUrlDialog = true }
+                        ) {
+                            Text("Ingresar otra URL...", color = Color(0xFF94A3B8))
+                        }
                     }
                 }
+            }
+
+            if (showCustomUrlDialog) {
+                AlertDialog(
+                    onDismissRequest = { showCustomUrlDialog = false },
+                    title = { Text("Ingresar URL del servidor", color = Color.White) },
+                    text = {
+                        Column {
+                            Text("Introduce la dirección web de tu backend en Render:", color = Color(0xFFCBD5E1))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = customUrlInput,
+                                onValueChange = { customUrlInput = it },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (customUrlInput.isNotBlank()) {
+                                            showCustomUrlDialog = false
+                                            hasError = false
+                                            isLoading = true
+                                            currentTargetUrl = customUrlInput.trim()
+                                            webViewRef?.loadUrl(currentTargetUrl)
+                                        }
+                                    }
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFF6C5CE7),
+                                    unfocusedBorderColor = Color(0xFF475569),
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (customUrlInput.isNotBlank()) {
+                                    showCustomUrlDialog = false
+                                    hasError = false
+                                    isLoading = true
+                                    currentTargetUrl = customUrlInput.trim()
+                                    webViewRef?.loadUrl(currentTargetUrl)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6C5CE7))
+                        ) {
+                            Text("Conectar")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showCustomUrlDialog = false }) {
+                            Text("Cancelar", color = Color.Gray)
+                        }
+                    },
+                    containerColor = Color(0xFF1E1B4B)
+                )
             }
         }
     }

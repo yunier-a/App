@@ -2,7 +2,7 @@ const DEFAULT_API_BASE_URL = "https://app-nrq8.onrender.com";
 const API_BASE_URL =
   new URLSearchParams(window.location.search).get("api") ||
   (window.location.protocol === "file:"
-    ? "http://localhost:3000"
+    ? DEFAULT_API_BASE_URL
     : ["localhost", "127.0.0.1"].includes(window.location.hostname) ||
       window.location.origin === DEFAULT_API_BASE_URL
       ? ""
