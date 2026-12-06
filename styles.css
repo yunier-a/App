@@ -4832,3 +4832,350 @@ body {
     width: 42%;
   }
 }
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14121d;
+  --surface: #211e2c;
+  --surface-hover: #302a3e;
+  --border: #3b344a;
+  --text: #f3effa;
+  --muted: #b7adc8;
+  --accent: #a78bfa;
+  --accent-2: #fb91b5;
+}
+
+body[data-theme="dark"] {
+  background:
+    radial-gradient(ellipse at 87% 2%, rgba(119, 83, 171, 0.18), transparent 30rem),
+    radial-gradient(ellipse at 16% 78%, rgba(53, 102, 132, 0.12), transparent 27rem),
+    var(--bg);
+  color: var(--text);
+}
+
+body[data-theme="dark"] .topbar,
+body[data-theme="dark"] .stat-card,
+body[data-theme="dark"] .composer-card,
+body[data-theme="dark"] .thread-card,
+body[data-theme="dark"] .rail-card,
+body[data-theme="dark"] .feed-message-card,
+body[data-theme="dark"] .social-dialog,
+body[data-theme="dark"] .modal-card,
+body[data-theme="dark"] .profile-edit-form,
+body[data-theme="dark"] .live-modal-card {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2);
+}
+
+body[data-theme="dark"] .sidebar {
+  border-color: #41354f;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.28);
+}
+
+body[data-theme="dark"] .topbar {
+  background: rgba(33, 30, 44, 0.92);
+}
+
+body[data-theme="dark"] .feed-tabs,
+body[data-theme="dark"] .format-chip,
+body[data-theme="dark"] .reply-format-chip,
+body[data-theme="dark"] .action-btn,
+body[data-theme="dark"] .feed-search,
+body[data-theme="dark"] .active-circle-badge {
+  border-color: var(--border);
+  background: #2a2637;
+  color: var(--muted);
+}
+
+body[data-theme="dark"] .tab-btn.active {
+  background: #3a3150;
+  color: #e2d7ff;
+}
+
+body[data-theme="dark"] .welcome-panel {
+  border-color: #4a3b5f;
+  background:
+    radial-gradient(circle at 85% 20%, rgba(183, 142, 255, 0.2), transparent 28%),
+    linear-gradient(115deg, #30283e 0%, #32263b 48%, #203744 100%);
+  box-shadow: 0 15px 34px rgba(0, 0, 0, 0.18);
+}
+
+body[data-theme="dark"] .welcome-panel h2,
+body[data-theme="dark"] .stat-card strong,
+body[data-theme="dark"] .composer-heading h2,
+body[data-theme="dark"] .feed-heading h2,
+body[data-theme="dark"] .thread-title,
+body[data-theme="dark"] .rail-card h3,
+body[data-theme="dark"] .modal-header h3,
+body[data-theme="dark"] .social-dialog-header h2,
+body[data-theme="dark"] .conversation-heading,
+body[data-theme="dark"] .auth-card h2,
+body[data-theme="dark"] .report-card h2 {
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .welcome-panel h2 span,
+body[data-theme="dark"] .profile-link,
+body[data-theme="dark"] .auth-switch {
+  color: #c4a8ff;
+}
+
+body[data-theme="dark"] .eyebrow,
+body[data-theme="dark"] .welcome-copy,
+body[data-theme="dark"] .stat-card p,
+body[data-theme="dark"] .stat-caption,
+body[data-theme="dark"] .composer-heading p,
+body[data-theme="dark"] .feed-summary,
+body[data-theme="dark"] .thread-body,
+body[data-theme="dark"] .thread-meta,
+body[data-theme="dark"] .thread-meta strong,
+body[data-theme="dark"] .conversation-sidebar-heading,
+body[data-theme="dark"] .conversation-item,
+body[data-theme="dark"] .message-bubble,
+body[data-theme="dark"] .notification-item,
+body[data-theme="dark"] .auth-intro,
+body[data-theme="dark"] .profile-edit-hint,
+body[data-theme="dark"] .auth-form label,
+body[data-theme="dark"] .profile-edit-form label {
+  color: #c7bfd4;
+}
+
+body[data-theme="dark"] .circle-item,
+body[data-theme="dark"] .tab-btn,
+body[data-theme="dark"] .thread-meta em {
+  color: #c7bfd4;
+}
+
+body[data-theme="dark"] .circle-item:hover,
+body[data-theme="dark"] .conversation-item:hover,
+body[data-theme="dark"] .conversation-item.active,
+body[data-theme="dark"] .notification-item.unread,
+body[data-theme="dark"] .action-btn:hover {
+  border-color: #53466b;
+  background: #302a3e;
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .circle-item.active {
+  border-color: #72599a;
+  background: linear-gradient(105deg, rgba(160, 112, 220, 0.26), rgba(91, 150, 179, 0.16));
+  color: #f4edff;
+}
+
+body[data-theme="dark"] .btn-outline,
+body[data-theme="dark"] .toolbar-action,
+body[data-theme="dark"] .my-profile-button,
+body[data-theme="dark"] .profile-actions .btn-outline {
+  border-color: #514466;
+  background: #2a2536;
+  color: #e5dcf4;
+}
+
+body[data-theme="dark"] .btn-outline:hover,
+body[data-theme="dark"] .toolbar-action:hover,
+body[data-theme="dark"] .my-profile-button:hover,
+body[data-theme="dark"] .profile-actions .btn-outline:hover:not(:disabled) {
+  border-color: #8e73bd;
+  background: #393047;
+  color: #fff;
+}
+
+body[data-theme="dark"] .input-field,
+body[data-theme="dark"] .textarea-field,
+body[data-theme="dark"] .feed-search input,
+body[data-theme="dark"] .message-form textarea,
+body[data-theme="dark"] .live-chat-form input,
+body[data-theme="dark"] .auth-form input,
+body[data-theme="dark"] .profile-edit-form input,
+body[data-theme="dark"] .profile-edit-form textarea,
+body[data-theme="dark"] .profile-edit-form select {
+  border-color: #494158;
+  background: #191722;
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .input-field::placeholder,
+body[data-theme="dark"] .textarea-field::placeholder,
+body[data-theme="dark"] .feed-search input::placeholder,
+body[data-theme="dark"] .message-form textarea::placeholder,
+body[data-theme="dark"] .live-chat-form input::placeholder {
+  color: #958aa8;
+}
+
+body[data-theme="dark"] .input-field:focus,
+body[data-theme="dark"] .textarea-field:focus,
+body[data-theme="dark"] .message-form textarea:focus,
+body[data-theme="dark"] .live-chat-form input:focus {
+  border-color: #a78bfa;
+  background: #211e2c;
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.18);
+}
+
+body[data-theme="dark"] .format-chip.active,
+body[data-theme="dark"] .reply-format-chip.active {
+  border-color: #705893;
+  background: #373047;
+  color: #e7d9ff;
+}
+
+body[data-theme="dark"] .conversation-sidebar,
+body[data-theme="dark"] .messages-list,
+body[data-theme="dark"] .message-form,
+body[data-theme="dark"] .conversation-heading,
+body[data-theme="dark"] .notification-item {
+  border-color: var(--border);
+  background: #1b1925;
+}
+
+body[data-theme="dark"] .message-bubble,
+body[data-theme="dark"] .message-bubble.mine,
+body[data-theme="dark"] .sub-post,
+body[data-theme="dark"] .media-preview,
+body[data-theme="dark"] .media-selection {
+  border-color: #40384f;
+  background: #282432;
+  color: #e2dbea;
+}
+
+body[data-theme="dark"] .thread-actions,
+body[data-theme="dark"] .social-dialog-header {
+  border-color: var(--border);
+}
+
+body[data-theme="dark"] .modal {
+  background: rgba(7, 6, 12, 0.72);
+}
+
+body[data-theme="dark"] .live-modal-card,
+body[data-theme="dark"] .live-chat-panel {
+  background: #17151f;
+}
+
+body[data-theme="dark"] .live-chat-header,
+body[data-theme="dark"] .live-chat-messages,
+body[data-theme="dark"] .live-chat-form {
+  border-color: #3b344a;
+}
+
+body[data-theme="dark"] .live-chat-header h3,
+body[data-theme="dark"] .live-chat-message,
+body[data-theme="dark"] .live-chat-note,
+body[data-theme="dark"] .live-chat-empty {
+  color: #e7e0f0;
+}
+
+body[data-theme="dark"] .sidebar-note {
+  background: linear-gradient(110deg, rgba(255, 145, 128, 0.1), rgba(182, 128, 255, 0.14));
+  color: #e0d4ed;
+}
+
+body[data-theme="dark"] .social-empty,
+body[data-theme="dark"] .upload-help,
+body[data-theme="dark"] .conversation-copy small,
+body[data-theme="dark"] .notification-item small {
+  color: #a89db8;
+}
+
+body[data-theme="dark"] .profile-actions #btn-block-profile {
+  border-color: #754453;
+  background: #35212a;
+  color: #ffb4c1;
+}
+
+body[data-theme="dark"] .profile-actions #btn-block-profile:hover:not(:disabled) {
+  border-color: #a15a6a;
+  background: #482733;
+  color: #ffd3da;
+}
+
+body[data-theme="dark"] .people-search-heading {
+  color: #d7c9e8;
+}
+
+body[data-theme="dark"] .people-search-form,
+body[data-theme="dark"] .people-search-results,
+body[data-theme="dark"] .people-search-result:hover,
+body[data-theme="dark"] .people-search-result:focus-visible {
+  border-color: var(--border);
+  background: #211e2c;
+  color: #eee8f6;
+}
+
+body[data-theme="dark"] .people-search-input {
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .people-search-input::placeholder,
+body[data-theme="dark"] .people-result-copy small,
+body[data-theme="dark"] .people-search-empty {
+  color: #a89db8;
+}
+
+body[data-theme="dark"] .people-result-link {
+  color: #b6e2c7;
+}
+
+body[data-theme="dark"] .profile-dialog,
+body[data-theme="dark"] .profile-modal-bar,
+body[data-theme="dark"] .profile-info-card,
+body[data-theme="dark"] .profile-activity-card {
+  border-color: var(--border);
+  background: #211e2c;
+  color: #eee8f6;
+}
+
+body[data-theme="dark"] .profile-modal-bar h2,
+body[data-theme="dark"] .profile-identity-copy h3,
+body[data-theme="dark"] .profile-section-heading,
+body[data-theme="dark"] .profile-activity-card h4 {
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .profile-bio,
+body[data-theme="dark"] .profile-muted,
+body[data-theme="dark"] .profile-info-card span,
+body[data-theme="dark"] .profile-activity-body,
+body[data-theme="dark"] .profile-loading,
+body[data-theme="dark"] .profile-empty {
+  color: #c7bfd4;
+}
+
+body[data-theme="dark"] .live-start-form,
+body[data-theme="dark"] .live-controls,
+body[data-theme="dark"] .live-list-section {
+  border-color: var(--border);
+  background: #211e2c;
+}
+
+body[data-theme="dark"] .live-start-form > label,
+body[data-theme="dark"] .live-active-heading h3,
+body[data-theme="dark"] .live-list-heading h3,
+body[data-theme="dark"] .live-list-copy h4 {
+  color: #f3effa;
+}
+
+body[data-theme="dark"] .live-form-note,
+body[data-theme="dark"] .live-list-copy p,
+body[data-theme="dark"] .live-empty,
+body[data-theme="dark"] .live-status {
+  color: #b7adc8;
+}
+
+body[data-theme="dark"] .live-list-card,
+body[data-theme="dark"] .live-control-actions button,
+body[data-theme="dark"] .live-refresh-button {
+  border-color: var(--border);
+  background: #2a2637;
+  color: #e5dcf4;
+}
+
+body[data-theme="dark"] .live-control-actions button:hover,
+body[data-theme="dark"] .live-refresh-button:hover {
+  background: #393047;
+}

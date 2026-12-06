@@ -2303,6 +2303,7 @@ app.patch("/api/moderation/reports/:reportId", requireAuth, requireModerator, as
 
 app.get("/", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
 app.get("/index.html", (_req, res) => res.sendFile(path.join(__dirname, "index.html")));
+app.get("/theme.js", (_req, res) => res.sendFile(path.join(__dirname, "theme.js")));
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
 app.get("/live-stream.js", (_req, res) => res.sendFile(path.join(__dirname, "live-stream.js")));
 app.get("/seasonal-icons.js", (_req, res) => res.sendFile(path.join(__dirname, "seasonal-icons.js")));
