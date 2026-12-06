@@ -1389,7 +1389,22 @@ select:focus-visible {
 }
 
 .app-shell[data-view="home"] .topbar {
+  flex-wrap: nowrap;
   justify-content: space-between;
+}
+
+.app-shell[data-view="home"] .feed-tabs {
+  flex: 0 0 auto;
+  margin-right: 0;
+}
+
+.app-shell[data-view="home"] .topbar-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .app-shell[data-view="home"] .feed-heading h2 {
@@ -1729,12 +1744,44 @@ select:focus-visible {
   }
 
   .app-shell[data-view="home"] .topbar {
+    flex-direction: row;
     align-items: center;
+    gap: 6px;
+    padding: 8px 9px;
+  }
+
+  .app-shell[data-view="home"] .feed-tabs {
+    width: auto;
+  }
+
+  .app-shell[data-view="home"] .feed-tabs .tab-btn {
+    min-width: 0;
+    flex: 0 0 auto;
+    padding: 7px 9px;
+    font-size: 0.65rem;
   }
 
   .app-shell[data-view="home"] .topbar-actions {
     width: auto;
+    flex: 1;
     margin-left: auto;
+    gap: 4px;
+  }
+
+  .app-shell[data-view="home"] .topbar-actions .toolbar-action {
+    width: 34px;
+    min-width: 34px;
+    flex: 0 0 34px;
+    justify-content: center;
+    gap: 0;
+    padding: 7px 0;
+  }
+
+  .app-shell[data-view="home"] #btn-messages > span:nth-child(2),
+  .app-shell[data-view="home"] #btn-moderation > span:nth-child(2),
+  .app-shell[data-view="home"] #btn-live > span:last-child,
+  .app-shell[data-view="home"] #btn-theme-toggle > span:last-child {
+    display: none;
   }
 
   .stories-section {
