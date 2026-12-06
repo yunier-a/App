@@ -925,6 +925,49 @@ app.get("/api/circles", (_req, res) => {
   res.json(state.circles);
 });
 
+app.get("/api/users/search", async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: "Configura PostgreSQL para buscar personas." });
+  }
+  const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (query.length < 2) return res.json([]);
+  if (query.length > 40) {
+    return res.status(400).json({ error: "La búsqueda no puede superar 40 caracteres." });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT users.id, users.display_name, users.bio, users.avatar_url
+       FROM users
+       WHERE position(lower($1) in lower(users.display_name)) > 0
+         AND (
+           $2::uuid IS NULL
+           OR (
+             users.id <> $2::uuid
+             AND NOT EXISTS (
+               SELECT 1 FROM user_blocks
+               WHERE (user_blocks.blocker_id = $2::uuid AND user_blocks.blocked_id = users.id)
+                  OR (user_blocks.blocker_id = users.id AND user_blocks.blocked_id = $2::uuid)
+             )
+           )
+         )
+       ORDER BY CASE WHEN lower(users.display_name) = lower($1) THEN 0 ELSE 1 END,
+                lower(users.display_name)
+       LIMIT 20`,
+      [query, req.user?.id || null]
+    );
+    return res.json(result.rows.map((user) => ({
+      id: user.id,
+      displayName: user.display_name,
+      bio: user.bio,
+      avatarUrl: user.avatar_url || "",
+    })));
+  } catch (error) {
+    console.error("No se pudieron buscar personas:", error);
+    return res.status(500).json({ error: "No se pudieron buscar personas." });
+  }
+});
+
 app.get("/api/profiles", async (req, res) => {
   let author = typeof req.query.author === "string" ? req.query.author : "";
   let profile = state.profiles.find((item) => item.author === author);
@@ -998,7 +1041,7 @@ app.get("/api/profiles", async (req, res) => {
     });
   });
 
-  if (!profile && activity.length === 0) {
+  if (!profile && !profileUser && activity.length === 0) {
     return res.status(404).json({ error: "No encontramos el perfil solicitado." });
   }
 

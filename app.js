@@ -821,6 +821,81 @@ async function openProfile(author) {
   }
 }
 
+let peopleSearchTimer = null;
+let peopleSearchRequest = 0;
+
+function renderPeopleSearchResults(users) {
+  const results = document.getElementById("people-search-results");
+  if (users.length === 0) {
+    results.innerHTML = '<p class="people-search-empty">No encontramos personas con ese nombre.</p>';
+    return;
+  }
+
+  results.innerHTML = users.map((user) => {
+    const avatarUrl = /^https?:\/\//i.test(user.avatarUrl || "")
+      ? escapeHTML(user.avatarUrl)
+      : "";
+    const avatar = avatarUrl
+      ? `<img src="${avatarUrl}" alt="" loading="lazy" />`
+      : escapeHTML(getProfileInitials(user.displayName));
+    return `
+      <button class="people-search-result" type="button" data-profile="${escapeHTML(user.displayName)}">
+        <span class="people-result-avatar">${avatar}</span>
+        <span class="people-result-copy">
+          <strong>${escapeHTML(user.displayName)}</strong>
+          <small>${escapeHTML(user.bio || "Conoce su perfil y actividad")}</small>
+        </span>
+        <span class="people-result-link">Ver perfil</span>
+      </button>
+    `;
+  }).join("");
+
+  results.querySelectorAll(".people-search-result").forEach((button) => {
+    button.onclick = () => {
+      const author = button.dataset.profile;
+      results.hidden = true;
+      document.getElementById("people-search-input").value = "";
+      openProfile(author);
+    };
+  });
+}
+
+async function searchPeople() {
+  const input = document.getElementById("people-search-input");
+  const results = document.getElementById("people-search-results");
+  const query = input.value.trim();
+  const requestId = ++peopleSearchRequest;
+  if (query.length < 2) {
+    results.hidden = true;
+    results.replaceChildren();
+    return;
+  }
+
+  results.hidden = false;
+  results.innerHTML = '<p class="people-search-empty">Buscando personas...</p>';
+  try {
+    const users = await apiRequest(`/api/users/search?q=${encodeURIComponent(query)}`);
+    if (requestId !== peopleSearchRequest) return;
+    renderPeopleSearchResults(users);
+  } catch (error) {
+    if (requestId !== peopleSearchRequest) return;
+    results.innerHTML = `<p class="people-search-empty is-error">${escapeHTML(error.message)}</p>`;
+  }
+}
+
+const peopleSearchForm = document.getElementById("people-search-form");
+const peopleSearchInput = document.getElementById("people-search-input");
+peopleSearchForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (peopleSearchTimer !== null) window.clearTimeout(peopleSearchTimer);
+  searchPeople();
+});
+peopleSearchInput.addEventListener("input", () => {
+  if (peopleSearchTimer !== null) window.clearTimeout(peopleSearchTimer);
+  peopleSearchRequest += 1;
+  peopleSearchTimer = window.setTimeout(searchPeople, 250);
+});
+
 function closeProfile() {
   profileModalEl.classList.add("hidden");
 }

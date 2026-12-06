@@ -16,7 +16,7 @@ Las cuentas usan contraseñas derivadas con scrypt y sesiones aleatorias almacen
 
 ## Perfiles
 
-Abre **Mi perfil** desde la barra superior o selecciona el nombre de una persona en un hilo para ver su actividad, formatos y círculos. Con PostgreSQL configurado puedes crear una cuenta, editar nombre, biografía, foto de perfil y portada, seguir otras cuentas, enviar o responder solicitudes de amistad y sincronizar guardados entre sesiones. Las fotos de perfil y portada aceptan JPG, PNG, WEBP, GIF o AVIF de hasta 5 MB cada una y se guardan en Cloudinary en producción.
+Abre **Mi perfil** desde la barra superior, busca personas por nombre en **Conoce personas** o selecciona el nombre de alguien en un hilo para ver su actividad, formatos y círculos. Con PostgreSQL configurado puedes crear una cuenta, editar nombre, biografía, foto de perfil y portada, seguir otras cuentas, enviar o responder solicitudes de amistad y sincronizar guardados entre sesiones. Las fotos de perfil y portada aceptan JPG, PNG, WEBP, GIF o AVIF de hasta 5 MB cada una y se guardan en Cloudinary en producción.
 
 El feed incluye búsqueda, filtro por formato, enlaces compartibles que llevan directamente al hilo y reacciones **Me gusta** que cada cuenta puede activar o retirar. En modo demo, los guardados usan `localStorage`; con una cuenta se almacenan en PostgreSQL.
 

@@ -61,6 +61,24 @@
         </div>
       </header>
 
+      <section class="people-search-section" aria-label="Buscar personas">
+        <p class="people-search-heading">Conoce personas de la comunidad</p>
+        <form id="people-search-form" class="people-search-form" role="search">
+          <label class="visually-hidden" for="people-search-input">Buscar personas por nombre</label>
+          <span class="people-search-icon" aria-hidden="true">⌕</span>
+          <input
+            id="people-search-input"
+            class="people-search-input"
+            type="search"
+            maxlength="40"
+            autocomplete="off"
+            placeholder="Buscar amigos por nombre..."
+          />
+          <button class="people-search-submit" type="submit">Buscar</button>
+        </form>
+        <div id="people-search-results" class="people-search-results" aria-live="polite" hidden></div>
+      </section>
+
       <section class="welcome-panel">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span> TU ESPACIO COMUNITARIO</p>
