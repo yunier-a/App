@@ -15,6 +15,7 @@ const liveModal = document.getElementById("live-modal");
 const liveList = document.getElementById("live-list");
 const liveStatus = document.getElementById("live-status");
 const liveBrowseView = document.getElementById("live-browse-view");
+const liveListSection = document.querySelector(".live-list-section");
 const liveActiveView = document.getElementById("live-active-view");
 const liveStage = document.getElementById("live-stage");
 const videoContainer = document.getElementById("live-video-container");
@@ -80,6 +81,15 @@ async function apiRequest(path, options = {}) {
 function setStatus(message, isError = false) {
   liveStatus.textContent = message;
   liveStatus.classList.toggle("is-error", isError);
+}
+
+function setBrowseViewVisible(visible) {
+  if (liveBrowseView) {
+    liveBrowseView.hidden = !visible;
+    return;
+  }
+  startForm.hidden = !visible;
+  if (liveListSection) liveListSection.hidden = !visible;
 }
 
 function setLiveInteractionEnabled(enabled) {
@@ -218,7 +228,7 @@ function showConnectedRoom(stream, role) {
   activeStream = stream;
   activeRole = role;
   liveModal.classList.add("is-connected");
-  liveBrowseView.hidden = true;
+  setBrowseViewVisible(false);
   liveActiveView.hidden = false;
   liveStage.hidden = false;
   liveControls.hidden = false;
@@ -345,7 +355,7 @@ async function loadLiveStreams() {
 async function openLiveModal() {
   liveModal.classList.remove("hidden");
   liveModal.classList.remove("is-connected");
-  liveBrowseView.hidden = false;
+  setBrowseViewVisible(true);
   liveActiveView.hidden = true;
   setStatus("");
   await loadLiveStreams();
@@ -377,7 +387,7 @@ function resetActiveView() {
   activeRole = null;
   stopHeartbeat();
   liveModal.classList.remove("is-connected");
-  liveBrowseView.hidden = false;
+  setBrowseViewVisible(true);
   liveActiveView.hidden = true;
   liveStage.hidden = true;
   liveControls.hidden = true;

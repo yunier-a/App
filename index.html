@@ -396,49 +396,81 @@
         <button id="btn-close-live" class="btn-icon" type="button" aria-label="Cerrar directos">✕</button>
       </header>
 
-      <div id="live-stage" class="live-stage" hidden>
-        <div id="live-video-container" class="live-video-container"></div>
-        <p id="live-video-placeholder" class="live-video-placeholder">Conectando al directo...</p>
-        <div id="live-audio-container" class="live-audio-container" aria-hidden="true"></div>
-      </div>
       <p id="live-status" class="live-status" role="status"></p>
 
-      <section id="live-controls" class="live-controls" hidden>
-        <div class="live-active-heading">
-          <div>
-            <p class="social-kicker">TRANSMISIÓN ACTIVA</p>
-            <h3 id="live-active-title"></h3>
+      <div id="live-browse-view" class="live-browse-view">
+        <form id="live-start-form" class="live-start-form">
+          <label for="live-title">¿De qué tratará tu directo?</label>
+          <div class="live-start-row">
+            <input id="live-title" class="input-field" type="text" maxlength="100" placeholder="Ponle un título" required />
+            <button id="btn-start-live" class="btn-primary" type="submit">Iniciar directo</button>
           </div>
-          <span class="live-badge"><span class="live-indicator"></span> EN VIVO</span>
-        </div>
-        <div id="live-host-controls" class="live-control-actions" hidden>
-          <button id="btn-live-camera" class="btn-secondary" type="button">Apagar cámara</button>
-          <button id="btn-live-microphone" class="btn-secondary" type="button">Silenciar micrófono</button>
-          <button id="btn-end-live" class="btn-danger" type="button">Finalizar directo</button>
-        </div>
-        <div id="live-viewer-controls" class="live-control-actions" hidden>
-          <button id="btn-leave-live" class="btn-secondary" type="button">Salir del directo</button>
-        </div>
-      </section>
+          <p class="live-form-note">Al iniciar, tu navegador pedirá permiso para usar la cámara y el micrófono.</p>
+        </form>
 
-      <form id="live-start-form" class="live-start-form">
-        <label for="live-title">¿De qué tratará tu directo?</label>
-        <div class="live-start-row">
-          <input id="live-title" class="input-field" type="text" maxlength="100" placeholder="Ponle un título" required />
-          <button id="btn-start-live" class="btn-primary" type="submit">Iniciar directo</button>
-        </div>
-        <p class="live-form-note">Al iniciar, tu navegador pedirá permiso para usar la cámara y el micrófono.</p>
-      </form>
+        <section class="live-list-section" aria-labelledby="live-list-title">
+          <div class="live-list-heading">
+            <h3 id="live-list-title">Ahora en vivo</h3>
+            <button id="btn-refresh-live" class="live-refresh-button" type="button">Actualizar</button>
+          </div>
+          <div id="live-list" class="live-list">
+            <p class="live-empty">Buscando directos...</p>
+          </div>
+        </section>
+      </div>
 
-      <section class="live-list-section" aria-labelledby="live-list-title">
-        <div class="live-list-heading">
-          <h3 id="live-list-title">Ahora en vivo</h3>
-          <button id="btn-refresh-live" class="live-refresh-button" type="button">Actualizar</button>
-        </div>
-        <div id="live-list" class="live-list">
-          <p class="live-empty">Buscando directos...</p>
-        </div>
-      </section>
+      <div id="live-active-view" class="live-active-view" hidden>
+        <section class="live-theater" aria-label="Transmisión en vivo">
+          <div id="live-stage" class="live-stage" hidden>
+            <div id="live-video-container" class="live-video-container"></div>
+            <p id="live-video-placeholder" class="live-video-placeholder">Conectando al directo...</p>
+            <div id="live-audio-container" class="live-audio-container" aria-hidden="true"></div>
+          </div>
+          <header class="live-stage-topbar">
+            <div class="live-stage-title">
+              <span class="live-badge"><span class="live-indicator"></span> EN VIVO</span>
+              <h2 id="live-active-title"></h2>
+              <p id="live-host-name"></p>
+            </div>
+            <button id="btn-close-live-active" class="live-close-button" type="button" aria-label="Cerrar directo">✕</button>
+          </header>
+          <div id="live-reaction-floats" class="live-reaction-floats" aria-hidden="true"></div>
+          <section id="live-controls" class="live-controls" hidden aria-label="Controles del directo">
+            <div id="live-host-controls" class="live-control-actions" hidden>
+              <button id="btn-live-camera" class="btn-secondary" type="button">Apagar cámara</button>
+              <button id="btn-live-microphone" class="btn-secondary" type="button">Silenciar micrófono</button>
+              <button id="btn-end-live" class="btn-danger" type="button">Finalizar directo</button>
+            </div>
+            <div id="live-viewer-controls" class="live-control-actions" hidden>
+              <button id="btn-leave-live" class="btn-secondary" type="button">Salir del directo</button>
+            </div>
+          </section>
+        </section>
+
+        <aside class="live-chat-panel" aria-label="Chat y reacciones en vivo">
+          <header class="live-chat-header">
+            <div>
+              <h3>Chat en vivo</h3>
+              <p id="live-viewer-count">Conectando a la comunidad…</p>
+            </div>
+          </header>
+          <div class="live-reaction-bar" role="group" aria-label="Agradece el directo">
+            <button class="live-reaction-button" type="button" data-live-reaction="like" aria-label="Me gusta">❤️ <span>Me gusta</span></button>
+            <button class="live-reaction-button" type="button" data-live-reaction="applause" aria-label="Aplaudir">👏 <span>Aplaudir</span></button>
+            <button class="live-reaction-button" type="button" data-live-reaction="thanks" aria-label="Dar las gracias">🙏 <span>Gracias</span></button>
+            <button class="live-reaction-button" type="button" data-live-reaction="fire" aria-label="Me encanta">🔥 <span>Me encanta</span></button>
+          </div>
+          <div id="live-chat-messages" class="live-chat-messages" role="log" aria-live="polite" aria-relevant="additions">
+            <p class="live-chat-empty">Saluda y comparte lo que te parezca interesante.</p>
+          </div>
+          <form id="live-chat-form" class="live-chat-form">
+            <label class="visually-hidden" for="live-chat-input">Escribe un comentario en el directo</label>
+            <input id="live-chat-input" type="text" maxlength="500" placeholder="Escribe un comentario…" autocomplete="off" />
+            <button id="live-chat-send" type="submit" aria-label="Enviar comentario">➤</button>
+          </form>
+          <p class="live-chat-note">Conversa con respeto. Tus comentarios se comparten con quienes están en el directo.</p>
+        </aside>
+      </div>
     </section>
   </div>
 
