@@ -4,22 +4,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Nexa — Comunidad en movimiento</title>
-  <meta name="theme-color" content="#123c78" />
+  <meta name="theme-color" content="#090e3a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Nexa" />
   <script src="theme.js"></script>
-  <link rel="icon" type="image/png" sizes="32x32" href="/seasonal-icons/nexa-winter-32.png?v=seasonal-icons-v1" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/seasonal-icons/nexa-winter-180.png?v=seasonal-icons-v1" />
-  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="icon" type="image/png" sizes="32x32" href="seasonal-icons/nexa-winter-32.png?v=seasonal-icons-v1" />
+  <link rel="apple-touch-icon" sizes="180x180" href="seasonal-icons/nexa-winter-180.png?v=seasonal-icons-v1" />
+  <link rel="manifest" href="site.webmanifest" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="nexa-neon.css" />
 </head>
 <body>
   <div class="app-shell">
     <!-- Barra lateral de Círculos (Comunidades) -->
     <aside class="sidebar">
       <div class="brand">
-        <img class="brand-icon" src="/seasonal-icons/nexa-winter-192.png?v=seasonal-icons-v1" alt="" width="36" height="36" />
+        <span class="brand-icon" aria-hidden="true">N</span>
         <div>
           <h1>Nexa</h1>
           <span class="brand-caption">IDEAS QUE CONECTAN</span>
@@ -227,6 +228,29 @@
       </section>
     </main>
   </div>
+
+  <nav class="app-dock" aria-label="Navegación principal">
+    <button class="dock-item is-active" type="button" data-dock-action="home" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></svg>
+      <span>Inicio</span>
+    </button>
+    <button class="dock-item" type="button" data-dock-action="explore">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m15.8 8.2-2.2 5.4-5.4 2.2 2.2-5.4z" /></svg>
+      <span>Explorar</span>
+    </button>
+    <button class="dock-item dock-create" type="button" data-dock-action="create" aria-label="Crear publicación">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      <span>Crear</span>
+    </button>
+    <button class="dock-item" type="button" data-dock-action="notifications">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
+      <span>Notificaciones</span>
+    </button>
+    <button class="dock-item" type="button" data-dock-action="profile">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
+      <span>Perfil</span>
+    </button>
+  </nav>
 
   <aside id="message-toast-region" class="message-toast-region" aria-label="Mensajes nuevos" aria-live="polite" aria-relevant="additions"></aside>
 
@@ -499,7 +523,7 @@
     </section>
   </div>
 
-  <script src="/seasonal-icons.js?v=seasonal-icons-v1"></script>
+  <script src="seasonal-icons.js?v=seasonal-icons-v1"></script>
   <script src="app.js"></script>
   <script type="module" src="live-stream.js"></script>
 </body>

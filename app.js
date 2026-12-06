@@ -2072,10 +2072,24 @@ document.querySelectorAll(".format-chip").forEach((chip) => {
 });
 
 // Selector de pestañas Mi Círculo / Explorar
+const appDockEl = document.querySelector(".app-dock");
+
+function setDockActive(action) {
+  if (!appDockEl) return;
+
+  appDockEl.querySelectorAll(".dock-item").forEach((button) => {
+    const active = button.dataset.dockAction === action;
+    button.classList.toggle("is-active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+}
+
 function updateTabUI() {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.feed === state.currentFeed);
   });
+  setDockActive(state.currentFeed === "explore" ? "explore" : "home");
 }
 
 document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -2085,6 +2099,28 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     renderCircles();
     await loadThreads();
   };
+});
+
+appDockEl?.addEventListener("click", (event) => {
+  const button = event.target.closest(".dock-item");
+  if (!button) return;
+
+  const action = button.dataset.dockAction;
+  setDockActive(action);
+
+  if (action === "home" || action === "explore") {
+    document.querySelector(`.tab-btn[data-feed="${action === "home" ? "circle" : "explore"}"]`)?.click();
+  } else if (action === "create") {
+    document.querySelector(".composer-card")?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "center",
+    });
+    document.getElementById("thread-title")?.focus({ preventScroll: true });
+  } else if (action === "notifications") {
+    document.getElementById("btn-notifications")?.click();
+  } else if (action === "profile") {
+    document.getElementById("btn-my-profile")?.click();
+  }
 });
 
 const feedSearchEl = document.getElementById("feed-search");
