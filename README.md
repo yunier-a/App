@@ -16,17 +16,17 @@ Las cuentas usan contraseñas derivadas con scrypt y sesiones aleatorias almacen
 
 ## Perfiles
 
-Abre **Mi perfil** desde la barra superior o selecciona el nombre de una persona en un hilo para ver su actividad, formatos y círculos. Con PostgreSQL configurado puedes crear una cuenta, editar nombre, biografía, foto de perfil y portada, seguir otras cuentas y sincronizar guardados entre sesiones. Las fotos de perfil y portada aceptan JPG, PNG, WEBP, GIF o AVIF de hasta 5 MB cada una y se guardan en Cloudinary en producción.
+Abre **Mi perfil** desde la barra superior o selecciona el nombre de una persona en un hilo para ver su actividad, formatos y círculos. Con PostgreSQL configurado puedes crear una cuenta, editar nombre, biografía, foto de perfil y portada, seguir otras cuentas, enviar o responder solicitudes de amistad y sincronizar guardados entre sesiones. Las fotos de perfil y portada aceptan JPG, PNG, WEBP, GIF o AVIF de hasta 5 MB cada una y se guardan en Cloudinary en producción.
 
-El feed incluye búsqueda, filtro por formato y enlaces compartibles que llevan directamente al hilo. En modo demo, los guardados usan `localStorage`; con una cuenta se almacenan en PostgreSQL.
+El feed incluye búsqueda, filtro por formato, enlaces compartibles que llevan directamente al hilo y reacciones **Me gusta** que cada cuenta puede activar o retirar. En modo demo, los guardados usan `localStorage`; con una cuenta se almacenan en PostgreSQL.
 
-Con PostgreSQL configurado, la aplicación incluye mensajería privada entre cuentas, notificaciones de nuevos mensajes, respuestas y seguidores, reportes de cuentas/contenido y bloqueo de cuentas. Los bloqueos ocultan mutuamente el contenido del feed y desactivan seguimientos y mensajes entre las cuentas.
+Con PostgreSQL configurado, la aplicación incluye mensajería privada, seguimiento, solicitudes de amistad con aceptar/rechazar, y notificaciones de mensajes, respuestas, seguidores, amistades y directos de cuentas que sigues. Las notificaciones se actualizan mientras la app está abierta; al seleccionar una alerta de directo, la app intenta conectarte si aún está activo. Los bloqueos ocultan mutuamente el contenido del feed y desactivan seguimientos y mensajes entre las cuentas.
 
 Para habilitar la bandeja de moderación, configura `ADMIN_EMAILS` en el servicio web con uno o varios correos de cuentas registradas, separados por comas. Solo esas cuentas verán **Moderación** y podrán consultar o actualizar el estado de los reportes. Los estados disponibles son pendiente, en revisión, resuelto y descartado. Configura esta variable en el panel de Render; no hace falta incluir correos en el código.
 
 ## Medios en producción
 
-Configura `CLOUDINARY_URL` como variable de entorno del backend usando el valor de tu cuenta de Cloudinary. No guardes esa credencial en el código ni en el repositorio. En Render, configura la variable en el panel del servicio antes de desplegar; el backend rechazará cargas si falta.
+Configura `CLOUDINARY_URL` como variable de entorno del backend usando el valor de tu cuenta de Cloudinary, con el formato `cloudinary://...`. No guardes esa credencial en el código ni en el repositorio. En Render, configura la variable en el panel del servicio antes de desplegar. Si el valor falta o tiene un formato inválido, el backend seguirá iniciando, pero no aceptará cargas de medios en producción.
 
 Se aceptan imágenes JPG, PNG, WEBP, GIF y AVIF, además de videos MP4, WEBM y MOV. El límite es de 50 MB por archivo y 10 archivos por galería. Clip corto y video largo aceptan video; Galería / Historia admite imágenes y videos.
 

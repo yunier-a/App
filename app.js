@@ -458,8 +458,8 @@ function renderFeed() {
       ${evolutionHTML}
 
       <div class="thread-actions">
-        <button class="action-btn" data-action="insight" data-id="${escapeHTML(thread.id)}">
-          💡 Aporta valor (${insightCount})
+        <button class="action-btn ${thread.likedByMe ? "is-liked" : ""}" data-action="insight" data-id="${escapeHTML(thread.id)}" aria-pressed="${Boolean(thread.likedByMe)}">
+          ❤️ Me gusta (${insightCount})
         </button>
         <button class="action-btn" data-action="bookmark" data-id="${escapeHTML(thread.id)}">
           ${isSaved ? "🔖 Guardado" : `🔖 Guardar (${bookmarkCount})`}
@@ -509,6 +509,9 @@ function renderFeed() {
             body: JSON.stringify({ type: action }),
           });
           thread.reactions = updatedReactions;
+          if (typeof updatedReactions.liked === "boolean") {
+            thread.likedByMe = updatedReactions.liked;
+          }
           renderFeed();
         } catch (err) {
           alert(`No se pudo registrar la reacción: ${err.message}`);
@@ -575,6 +578,19 @@ function renderProfile(profile) {
       `;
     }).join("")
     : '<div class="profile-empty">Todavía no hay actividad para mostrar.</div>';
+  const friendshipStatus = profile.friendshipStatus || "none";
+  const friendActions = {
+    none: '<button class="btn-outline" type="button" data-friend-action="send">Agregar amigo</button>',
+    request_sent: '<button class="btn-outline" type="button" data-friend-action="cancel">Cancelar solicitud</button>',
+    request_received: `
+      <button class="btn-primary" type="button" data-friend-action="accept">Aceptar solicitud</button>
+      <button class="btn-outline" type="button" data-friend-action="reject">Rechazar</button>
+    `,
+    friends: `
+      <span class="profile-friend-status">Amigos</span>
+      <button class="btn-outline" type="button" data-friend-action="remove">Eliminar amigo</button>
+    `,
+  };
   let actionHTML = "";
   if (profile.isCurrentUser && state.authEnabled) {
     actionHTML = `<div class="profile-actions">
@@ -584,6 +600,7 @@ function renderProfile(profile) {
   } else if (profile.userId && state.currentUser) {
     actionHTML = `<div class="profile-actions">
       ${profile.followable ? `<button id="btn-follow-profile" class="btn-primary" type="button">${profile.isFollowing ? "Dejar de seguir" : "Seguir"}</button>` : ""}
+      ${profile.canMessage ? friendActions[friendshipStatus] || friendActions.none : ""}
       ${profile.canMessage ? '<button id="btn-message-profile" class="btn-outline" type="button">Enviar mensaje</button>' : ""}
       <button id="btn-block-profile" class="btn-outline" type="button">${profile.isBlocked ? "Desbloquear" : "Bloquear"}</button>
       <button id="btn-report-profile" class="report-link" type="button">Reportar cuenta</button>
@@ -612,7 +629,8 @@ function renderProfile(profile) {
       <div><strong>${profile.circles.length}</strong><span>Círculos</span></div>
       ${profile.followerCount !== undefined
         ? `<div><strong>${profile.followerCount}</strong><span>Seguidores</span></div>
-           <div><strong>${profile.followingCount}</strong><span>Siguiendo</span></div>`
+           <div><strong>${profile.followingCount}</strong><span>Siguiendo</span></div>
+           <div><strong>${profile.friendCount || 0}</strong><span>Amigos</span></div>`
         : ""}
     </section>
 
@@ -653,6 +671,32 @@ function renderProfile(profile) {
       }
     };
   }
+  profileContentEl.querySelectorAll("[data-friend-action]").forEach((button) => {
+    button.onclick = async () => {
+      const action = button.dataset.friendAction;
+      const endpoint = `/api/profiles/${encodeURIComponent(profile.author)}`;
+      const request = action === "send"
+        ? { path: `${endpoint}/friend-request`, method: "POST" }
+        : action === "cancel" || action === "reject"
+          ? { path: `${endpoint}/friend-request`, method: "DELETE" }
+          : action === "accept"
+            ? { path: `${endpoint}/friend-request`, method: "PATCH" }
+            : { path: `${endpoint}/friendship`, method: "DELETE" };
+      button.disabled = true;
+      try {
+        await apiRequest(request.path, { method: request.method });
+        await openProfile(profile.author);
+        try {
+          await loadNotifications(false);
+        } catch (error) {
+          console.error("No se pudo actualizar el contador de notificaciones:", error);
+        }
+      } catch (error) {
+        alert(`No se pudo actualizar la amistad: ${error.message}`);
+        button.disabled = false;
+      }
+    };
+  });
   const messageButton = document.getElementById("btn-message-profile");
   if (messageButton) messageButton.onclick = () => openMessages(profile.author);
   const blockButton = document.getElementById("btn-block-profile");
@@ -926,10 +970,15 @@ async function loadNotifications(render = true) {
       follow: "empezó a seguirte",
       message: "te envió un mensaje",
       reply: "respondió a uno de tus hilos",
+      friend_request: "te envió una solicitud de amistad",
+      friend_accepted: "aceptó tu solicitud de amistad",
     };
+    const notificationMessage = notification.kind === "live"
+      ? ` está en vivo: <strong>${escapeHTML(notification.payload?.title || "un directo")}</strong>`
+      : ` ${escapeHTML(messages[notification.kind] || "interactuó contigo")}`;
     item.innerHTML = `
-      <span class="notification-mark">${notification.kind === "message" ? "✉" : "✳"}</span>
-      <span><strong>${escapeHTML(notification.actorName)}</strong> ${escapeHTML(messages[notification.kind] || "interactuó contigo")}
+      <span class="notification-mark">${notification.kind === "message" ? "✉" : notification.kind === "live" ? "●" : "✳"}</span>
+      <span><strong>${escapeHTML(notification.actorName)}</strong>${notificationMessage}
         <small>${escapeHTML(new Date(notification.createdAt).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }))}</small>
       </span>
     `;
@@ -946,6 +995,9 @@ async function loadNotifications(render = true) {
       if (notification.kind === "message" && notification.payload?.conversationId) {
         notificationsModalEl.classList.add("hidden");
         await openMessages("", notification.payload.conversationId);
+      } else if (notification.kind === "friend_request" || notification.kind === "friend_accepted") {
+        notificationsModalEl.classList.add("hidden");
+        await openProfile(notification.actorName);
       } else if (notification.kind === "reply" && notification.payload?.threadId) {
         notificationsModalEl.classList.add("hidden");
         state.currentFeed = "explore";
@@ -957,6 +1009,11 @@ async function loadNotifications(render = true) {
         await loadThreads();
         const thread = document.getElementById(`thread-${notification.payload.threadId}`);
         if (thread) thread.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (notification.kind === "live" && notification.payload?.streamId) {
+        notificationsModalEl.classList.add("hidden");
+        window.dispatchEvent(new CustomEvent("hilo:open-live-stream", {
+          detail: { streamId: notification.payload.streamId },
+        }));
       }
     };
     list.appendChild(item);
@@ -1577,5 +1634,12 @@ async function init() {
     `;
   }
 }
+
+window.setInterval(() => {
+  if (!state.authEnabled || !state.currentUser) return;
+  loadNotifications(false).catch((error) => {
+    console.error("No se pudo actualizar el contador de notificaciones:", error);
+  });
+}, 30000);
 
 init();

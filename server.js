@@ -1,11 +1,21 @@
 const express = require("express");
 const cors = require("cors");
 const multer = require("multer");
-const cloudinary = require("cloudinary").v2;
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
+for (const [variable, protocol] of [
+  ["CLOUDINARY_URL", "cloudinary://"],
+  ["CLOUDINARY_ACCOUNT_URL", "account://"],
+]) {
+  const value = process.env[variable];
+  if (value && !value.trim().toLowerCase().startsWith(protocol)) {
+    console.error(`${variable} tiene un formato inválido; se ignora y las cargas de medios quedan deshabilitadas.`);
+    delete process.env[variable];
+  }
+}
+const cloudinary = require("cloudinary").v2;
 const { AccessToken, LiveKitAPI } = require("livekit-server-sdk");
 const { pool, initializeDatabase, persistState } = require("./database");
 
@@ -535,17 +545,52 @@ app.post("/api/live-streams", requireLiveKit, async (req, res) => {
 
   try {
     const issuedToken = await createLiveKitToken(req.liveKitConfig, stream, req.user, "publisher");
-    await pool.query(
-      `UPDATE live_streams
-       SET status = 'ended', ended_at = now()
-       WHERE status = 'live' AND heartbeat_at < now() - interval '90 seconds'`
-    );
-    const result = await pool.query(
-      `INSERT INTO live_streams (id, host_user_id, room_name, title)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, title, created_at`,
-      [streamId, req.user.id, roomName, title]
-    );
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `UPDATE live_streams
+         SET status = 'ended', ended_at = now()
+         WHERE status = 'live' AND heartbeat_at < now() - interval '90 seconds'`
+      );
+      result = await client.query(
+        `INSERT INTO live_streams (id, host_user_id, room_name, title)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, title, created_at`,
+        [streamId, req.user.id, roomName, title]
+      );
+      const followers = await client.query(
+        `SELECT user_follows.follower_id
+         FROM user_follows
+         WHERE user_follows.followed_id = $1
+           AND NOT EXISTS (
+             SELECT 1 FROM user_blocks
+             WHERE (user_blocks.blocker_id = user_follows.follower_id AND user_blocks.blocked_id = $1)
+                OR (user_blocks.blocker_id = $1 AND user_blocks.blocked_id = user_follows.follower_id)
+           )`,
+        [req.user.id]
+      );
+      for (const follower of followers.rows) {
+        await addNotification(
+          follower.follower_id,
+          req.user.id,
+          "live",
+          { streamId, title },
+          client
+        );
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir el inicio del directo:", rollbackError);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
     return res.status(201).json({
       stream: {
         id: result.rows[0].id,
@@ -647,23 +692,34 @@ app.delete("/api/live-streams/:streamId", requireLiveKit, async (req, res) => {
       return res.status(404).json({ error: "El directo no existe o ya terminó." });
     }
 
-    const liveKitApi = new LiveKitAPI({
-      host: req.liveKitConfig.apiHost,
-      apiKey: req.liveKitConfig.apiKey,
-      secret: req.liveKitConfig.apiSecret,
-    });
-    const rooms = await liveKitApi.room.listRooms([result.rows[0].room_name]);
-    if (rooms.length > 0) await liveKitApi.room.deleteRoom(result.rows[0].room_name);
+    let cleanupError = null;
+    try {
+      const liveKitApi = new LiveKitAPI({
+        host: req.liveKitConfig.apiHost,
+        apiKey: req.liveKitConfig.apiKey,
+        secret: req.liveKitConfig.apiSecret,
+      });
+      const rooms = await liveKitApi.room.listRooms([result.rows[0].room_name]);
+      if (rooms.length > 0) await liveKitApi.room.deleteRoom(result.rows[0].room_name);
+    } catch (error) {
+      cleanupError = error;
+      console.error("No se pudo cerrar la sala LiveKit; se marcará el directo como terminado:", error);
+    }
 
     await pool.query(
       `UPDATE live_streams SET status = 'ended', ended_at = now()
        WHERE id = $1 AND host_user_id = $2 AND status = 'live'`,
       [req.params.streamId, req.user.id]
     );
+    if (cleanupError) {
+      return res.status(202).json({
+        warning: "El directo terminó, pero LiveKit no confirmó el cierre de la sala.",
+      });
+    }
     return res.sendStatus(204);
   } catch (error) {
     console.error("No se pudo finalizar el directo:", error);
-    return res.status(502).json({ error: "No se pudo finalizar el directo en LiveKit." });
+    return res.status(500).json({ error: "No se pudo actualizar el estado del directo." });
   }
 });
 
@@ -979,15 +1035,37 @@ app.get("/api/profiles", async (req, res) => {
       const counts = await pool.query(
         `SELECT
            (SELECT count(*) FROM user_follows WHERE followed_id = $1) AS followers,
-           (SELECT count(*) FROM user_follows WHERE follower_id = $1) AS following`,
+           (SELECT count(*) FROM user_follows WHERE follower_id = $1) AS following,
+           (SELECT count(*) FROM user_friendships
+            WHERE status = 'accepted' AND (user_low_id = $1 OR user_high_id = $1)) AS friends`,
         [profileUser.id]
       );
       response.followerCount = Number(counts.rows[0].followers);
       response.followingCount = Number(counts.rows[0].following);
+      response.friendCount = Number(counts.rows[0].friends);
       response.isFollowing = Boolean(req.user && await pool.query(
         "SELECT 1 FROM user_follows WHERE follower_id = $1 AND followed_id = $2",
         [req.user.id, profileUser.id]
       ).then((result) => result.rowCount));
+      if (req.user && req.user.id !== profileUser.id) {
+        const [lowId, highId] = [req.user.id, profileUser.id].sort();
+        const friendship = await pool.query(
+          `SELECT status, requested_by
+           FROM user_friendships
+           WHERE user_low_id = $1 AND user_high_id = $2`,
+          [lowId, highId]
+        );
+        if (friendship.rowCount > 0) {
+          const relationship = friendship.rows[0];
+          response.friendshipStatus = relationship.status === "accepted"
+            ? "friends"
+            : relationship.requested_by === req.user.id
+              ? "request_sent"
+              : "request_received";
+        } else {
+          response.friendshipStatus = "none";
+        }
+      }
     } catch (error) {
       console.error("No se pudieron cargar las relaciones del perfil:", error);
       return res.status(500).json({ error: "No se pudieron cargar las relaciones del perfil." });
@@ -999,9 +1077,10 @@ app.get("/api/profiles", async (req, res) => {
 
 app.post("/api/profiles/:author/follow", requireAuth, async (req, res) => {
   if (!pool) return res.status(503).json({ error: "Configura DATABASE_URL para activar los seguimientos." });
-  const client = await pool.connect();
+  let client = null;
   let inTransaction = false;
   try {
+    client = await pool.connect();
     const targetResult = await client.query(
       "SELECT id FROM users WHERE lower(display_name) = lower($1)",
       [req.params.author]
@@ -1030,7 +1109,7 @@ app.post("/api/profiles/:author/follow", requireAuth, async (req, res) => {
     inTransaction = false;
     return res.json({ following: true });
   } catch (error) {
-    if (inTransaction) {
+    if (client && inTransaction) {
       try {
         await client.query("ROLLBACK");
       } catch (rollbackError) {
@@ -1040,7 +1119,7 @@ app.post("/api/profiles/:author/follow", requireAuth, async (req, res) => {
     console.error("No se pudo seguir la cuenta:", error);
     return res.status(500).json({ error: "No se pudo seguir la cuenta." });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -1060,31 +1139,246 @@ app.delete("/api/profiles/:author/follow", requireAuth, async (req, res) => {
   }
 });
 
+app.post("/api/profiles/:author/friend-request", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para agregar amigos." });
+  let client = null;
+  let inTransaction = false;
+  try {
+    client = await pool.connect();
+    const targetResult = await client.query(
+      "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+      [req.params.author]
+    );
+    const target = targetResult.rows[0];
+    if (!target) return res.status(404).json({ error: "No encontramos esa cuenta." });
+    if (target.id === req.user.id) {
+      return res.status(400).json({ error: "No puedes agregarte como amigo." });
+    }
+
+    await client.query("BEGIN");
+    inTransaction = true;
+    const blocked = await client.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = $2)
+          OR (blocker_id = $2 AND blocked_id = $1)`,
+      [req.user.id, target.id]
+    );
+    if (blocked.rowCount > 0) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+      return res.status(403).json({ error: "No puedes enviar una solicitud a esa cuenta." });
+    }
+
+    const [lowId, highId] = [req.user.id, target.id].sort();
+    const existing = await client.query(
+      `SELECT status, requested_by
+       FROM user_friendships
+       WHERE user_low_id = $1 AND user_high_id = $2`,
+      [lowId, highId]
+    );
+    if (existing.rowCount > 0) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+      const relationship = existing.rows[0];
+      if (relationship.status === "accepted") {
+        return res.status(409).json({ error: "Ya son amigos." });
+      }
+      return res.status(409).json({
+        error: relationship.requested_by === req.user.id
+          ? "Ya enviaste una solicitud a esa cuenta."
+          : "Esa persona ya te envió una solicitud; acéptala desde su perfil.",
+      });
+    }
+
+    const inserted = await client.query(
+      `INSERT INTO user_friendships (user_low_id, user_high_id, requested_by, status)
+       VALUES ($1, $2, $3, 'pending')
+       ON CONFLICT DO NOTHING
+       RETURNING user_low_id`,
+      [lowId, highId, req.user.id]
+    );
+    if (inserted.rowCount === 0) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+      return res.status(409).json({ error: "Ya existe una relación o solicitud de amistad." });
+    }
+    await addNotification(target.id, req.user.id, "friend_request", {}, client);
+    await client.query("COMMIT");
+    inTransaction = false;
+    return res.status(201).json({ friendshipStatus: "request_sent" });
+  } catch (error) {
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la solicitud de amistad:", rollbackError);
+      }
+    }
+    console.error("No se pudo enviar la solicitud de amistad:", error);
+    return res.status(500).json({ error: "No se pudo enviar la solicitud de amistad." });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.patch("/api/profiles/:author/friend-request", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para gestionar amistades." });
+  let client = null;
+  let inTransaction = false;
+  try {
+    client = await pool.connect();
+    const targetResult = await client.query(
+      "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+      [req.params.author]
+    );
+    const target = targetResult.rows[0];
+    if (!target) return res.status(404).json({ error: "No encontramos esa cuenta." });
+    if (target.id === req.user.id) {
+      return res.status(400).json({ error: "No puedes aceptar una solicitud propia." });
+    }
+    const [lowId, highId] = [req.user.id, target.id].sort();
+
+    await client.query("BEGIN");
+    inTransaction = true;
+    const blocked = await client.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = $2)
+          OR (blocker_id = $2 AND blocked_id = $1)`,
+      [req.user.id, target.id]
+    );
+    if (blocked.rowCount > 0) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+      return res.status(403).json({ error: "No puedes aceptar una solicitud de esa cuenta." });
+    }
+    const accepted = await client.query(
+      `UPDATE user_friendships
+       SET status = 'accepted', updated_at = now()
+       WHERE user_low_id = $1 AND user_high_id = $2
+         AND status = 'pending' AND requested_by = $3
+       RETURNING user_low_id`,
+      [lowId, highId, target.id]
+    );
+    if (accepted.rowCount === 0) {
+      await client.query("ROLLBACK");
+      inTransaction = false;
+      return res.status(409).json({ error: "No hay una solicitud pendiente de esa persona." });
+    }
+    await addNotification(target.id, req.user.id, "friend_accepted", {}, client);
+    await client.query("COMMIT");
+    inTransaction = false;
+    return res.json({ friendshipStatus: "friends" });
+  } catch (error) {
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la aceptación de amistad:", rollbackError);
+      }
+    }
+    console.error("No se pudo aceptar la solicitud de amistad:", error);
+    return res.status(500).json({ error: "No se pudo aceptar la solicitud de amistad." });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.delete("/api/profiles/:author/friend-request", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para gestionar amistades." });
+  try {
+    const target = await pool.query(
+      "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+      [req.params.author]
+    );
+    if (target.rowCount === 0) return res.status(404).json({ error: "No encontramos esa cuenta." });
+    const [lowId, highId] = [req.user.id, target.rows[0].id].sort();
+    const removed = await pool.query(
+      `DELETE FROM user_friendships
+       WHERE user_low_id = $1 AND user_high_id = $2 AND status = 'pending'
+       RETURNING requested_by`,
+      [lowId, highId]
+    );
+    if (removed.rowCount === 0) {
+      return res.status(409).json({ error: "No hay una solicitud pendiente para cancelar o rechazar." });
+    }
+    return res.json({ friendshipStatus: "none" });
+  } catch (error) {
+    console.error("No se pudo retirar la solicitud de amistad:", error);
+    return res.status(500).json({ error: "No se pudo retirar la solicitud de amistad." });
+  }
+});
+
+app.delete("/api/profiles/:author/friendship", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para gestionar amistades." });
+  try {
+    const target = await pool.query(
+      "SELECT id FROM users WHERE lower(display_name) = lower($1)",
+      [req.params.author]
+    );
+    if (target.rowCount === 0) return res.status(404).json({ error: "No encontramos esa cuenta." });
+    const [lowId, highId] = [req.user.id, target.rows[0].id].sort();
+    const removed = await pool.query(
+      `DELETE FROM user_friendships
+       WHERE user_low_id = $1 AND user_high_id = $2 AND status = 'accepted'`,
+      [lowId, highId]
+    );
+    if (removed.rowCount === 0) return res.status(409).json({ error: "Ya no son amigos." });
+    return res.json({ friendshipStatus: "none" });
+  } catch (error) {
+    console.error("No se pudo eliminar la amistad:", error);
+    return res.status(500).json({ error: "No se pudo eliminar la amistad." });
+  }
+});
+
 // Crear círculo
 app.post("/api/circles", requireAuth, async (req, res) => {
-  const { name, description } = req.body || {};
-  if (!name || !name.trim()) {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const description = typeof body.description === "string" && body.description.trim()
+    ? body.description.trim()
+    : "Espacio comunitario";
+  if (!name) {
     return res.status(400).json({ error: "El nombre del círculo es obligatorio." });
   }
 
   const newCircle = {
-    id: `c${Date.now()}`,
-    name: name.trim(),
-    description: (description || "Espacio comunitario").trim(),
+    id: `c${crypto.randomUUID()}`,
+    name,
+    description,
   };
 
-  state.circles.push(newCircle);
+  let client = null;
+  let inTransaction = false;
   try {
-    await persistState(state);
-    if (pool && req.user) {
-      await pool.query(
+    if (pool) {
+      client = await pool.connect();
+      await client.query("BEGIN");
+      inTransaction = true;
+    }
+
+    state.circles.push(newCircle);
+    await persistState(state, client || pool);
+    if (client) {
+      await client.query(
         "INSERT INTO circle_memberships (user_id, circle_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         [req.user.id, newCircle.id]
       );
+      await client.query("COMMIT");
+      inTransaction = false;
     }
   } catch (error) {
+    state.circles = state.circles.filter((circle) => circle.id !== newCircle.id);
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la creación del círculo:", rollbackError);
+      }
+    }
     console.error("No se pudo guardar el círculo:", error);
     return res.status(500).json({ error: "No se pudo guardar el círculo." });
+  } finally {
+    if (client) client.release();
   }
   return res.status(201).json(newCircle);
 });
@@ -1152,6 +1446,18 @@ app.get("/api/threads", async (req, res) => {
           ...thread,
           posts: (thread.posts || []).filter((post) => !blockedNames.has(post.author)),
         }));
+      const threadIds = filtered.map((thread) => thread.id);
+      const likes = threadIds.length > 0
+        ? await pool.query(
+          "SELECT thread_id FROM thread_likes WHERE user_id = $1 AND thread_id = ANY($2::text[])",
+          [req.user.id, threadIds]
+        )
+        : { rows: [] };
+      const likedThreadIds = new Set(likes.rows.map((row) => row.thread_id));
+      filtered = filtered.map((thread) => ({
+        ...thread,
+        likedByMe: likedThreadIds.has(thread.id),
+      }));
     } catch (error) {
       console.error("No se pudieron aplicar los bloqueos al feed:", error);
       return res.status(500).json({ error: "No se pudo cargar el feed." });
@@ -1198,7 +1504,7 @@ app.post("/api/threads", requireAuth, receiveMedia, async (req, res) => {
   }
 
   const newThread = {
-    id: `t${Date.now()}`,
+    id: crypto.randomUUID(),
     circleId,
     author: pool ? req.user.displayName : typeof author === "string" && author.trim() ? author.trim() : "Tú",
     title: cleanTitle,
@@ -1215,6 +1521,7 @@ app.post("/api/threads", requireAuth, receiveMedia, async (req, res) => {
   try {
     await persistState(state);
   } catch (error) {
+    state.threads = state.threads.filter((thread) => thread !== newThread);
     console.error("No se pudo guardar el hilo:", error);
     return res.status(500).json({ error: "No se pudo guardar el hilo." });
   }
@@ -1256,7 +1563,7 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
   }
 
   const newPost = {
-    id: `p${Date.now()}`,
+    id: crypto.randomUUID(),
     author: pool ? req.user.displayName : typeof author === "string" && author.trim() ? author.trim() : "Tú",
     format: chosenFormat,
     body: cleanBody,
@@ -1309,7 +1616,7 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
   return res.status(201).json(newPost);
 });
 
-// Registrar reacción con intención (insight | bookmark)
+// Registrar o retirar me gusta; bookmark se conserva por compatibilidad.
 app.post("/api/threads/:id/reactions", requireAuth, async (req, res) => {
   const thread = state.threads.find((t) => t.id === req.params.id);
   if (!thread) {
@@ -1323,10 +1630,52 @@ app.post("/api/threads/:id/reactions", requireAuth, async (req, res) => {
       .json({ error: "Tipo de reacción no válido (usa 'insight' o 'bookmark')." });
   }
 
+  const previousCount = thread.reactions[type];
+  if (type === "insight" && pool && req.user) {
+    let client = null;
+    let liked = false;
+    try {
+      client = await pool.connect();
+      await client.query("BEGIN");
+      const added = await client.query(
+        `INSERT INTO thread_likes (user_id, thread_id)
+         VALUES ($1, $2)
+         ON CONFLICT DO NOTHING
+         RETURNING thread_id`,
+        [req.user.id, thread.id]
+      );
+      if (added.rowCount > 0) {
+        thread.reactions[type] += 1;
+        liked = true;
+      } else {
+        const removed = await client.query(
+          "DELETE FROM thread_likes WHERE user_id = $1 AND thread_id = $2 RETURNING thread_id",
+          [req.user.id, thread.id]
+        );
+        if (removed.rowCount > 0) thread.reactions[type] = Math.max(0, thread.reactions[type] - 1);
+      }
+      await persistState(state, client);
+      await client.query("COMMIT");
+      return res.json({ ...thread.reactions, liked });
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir el me gusta:", rollbackError);
+      }
+      thread.reactions[type] = previousCount;
+      console.error("No se pudo registrar el me gusta:", error);
+      return res.status(500).json({ error: "No se pudo registrar el me gusta." });
+    } finally {
+      if (client) client.release();
+    }
+  }
+
   thread.reactions[type] += 1;
   try {
     await persistState(state);
   } catch (error) {
+    thread.reactions[type] = previousCount;
     console.error("No se pudo guardar la reacción:", error);
     return res.status(500).json({ error: "No se pudo guardar la reacción." });
   }
@@ -1467,8 +1816,10 @@ app.post("/api/conversations", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "Indica el nombre de la cuenta destinataria." });
   }
 
-  const client = await pool.connect();
+  let client = null;
+  let inTransaction = false;
   try {
+    client = await pool.connect();
     const targetResult = await client.query(
       "SELECT id, display_name FROM users WHERE lower(display_name) = lower($1)",
       [recipientName]
@@ -1507,23 +1858,27 @@ app.post("/api/conversations", requireAuth, async (req, res) => {
 
     const conversationId = crypto.randomUUID();
     await client.query("BEGIN");
+    inTransaction = true;
     await client.query("INSERT INTO conversations (id) VALUES ($1)", [conversationId]);
     await client.query(
       "INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2), ($1, $3)",
       [conversationId, req.user.id, target.id]
     );
     await client.query("COMMIT");
+    inTransaction = false;
     return res.status(201).json({ id: conversationId, otherUserName: target.display_name });
   } catch (error) {
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackError) {
-      console.error("No se pudo revertir la conversación:", rollbackError);
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la conversación:", rollbackError);
+      }
     }
     console.error("No se pudo iniciar la conversación:", error);
     return res.status(500).json({ error: "No se pudo iniciar la conversación." });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 
@@ -1660,8 +2015,10 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
 
 app.post("/api/profiles/:author/block", requireAuth, async (req, res) => {
   if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para bloquear cuentas." });
-  const client = await pool.connect();
+  let client = null;
+  let inTransaction = false;
   try {
+    client = await pool.connect();
     const targetResult = await client.query(
       "SELECT id FROM users WHERE lower(display_name) = lower($1)",
       [req.params.author]
@@ -1673,6 +2030,7 @@ app.post("/api/profiles/:author/block", requireAuth, async (req, res) => {
     }
 
     await client.query("BEGIN");
+    inTransaction = true;
     await client.query(
       "INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
       [req.user.id, target.id]
@@ -1683,18 +2041,27 @@ app.post("/api/profiles/:author/block", requireAuth, async (req, res) => {
           OR (follower_id = $2 AND followed_id = $1)`,
       [req.user.id, target.id]
     );
+    await client.query(
+      `DELETE FROM user_friendships
+       WHERE user_low_id = LEAST($1::uuid, $2::uuid)
+         AND user_high_id = GREATEST($1::uuid, $2::uuid)`,
+      [req.user.id, target.id]
+    );
     await client.query("COMMIT");
+    inTransaction = false;
     return res.json({ blocked: true });
   } catch (error) {
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackError) {
-      console.error("No se pudo revertir el bloqueo:", rollbackError);
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir el bloqueo:", rollbackError);
+      }
     }
     console.error("No se pudo bloquear la cuenta:", error);
     return res.status(500).json({ error: "No se pudo bloquear la cuenta." });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 

@@ -293,10 +293,10 @@ async function endLiveStream() {
   document.getElementById("btn-end-live").disabled = true;
   setStatus("Finalizando el directo...");
   try {
-    await apiRequest(`/api/live-streams/${streamId}`, { method: "DELETE" });
+    const result = await apiRequest(`/api/live-streams/${streamId}`, { method: "DELETE" });
     if (activeRoom) await activeRoom.disconnect();
     resetActiveView();
-    setStatus("El directo terminó.");
+    setStatus(result?.warning || "El directo terminó.", Boolean(result?.warning));
     await loadLiveStreams();
     return true;
   } catch (error) {
@@ -330,6 +330,18 @@ async function closeLiveModal() {
 
 document.getElementById("live-start-form").addEventListener("submit", startLiveStream);
 document.getElementById("btn-live").addEventListener("click", openLiveFromToolbar);
+window.addEventListener("hilo:open-live-stream", async (event) => {
+  await openLiveModal();
+  const streamId = event.detail?.streamId;
+  if (!streamId) return;
+  const joinButton = Array.from(liveList.querySelectorAll(".live-join-button"))
+    .find((button) => button.dataset.streamId === streamId);
+  if (joinButton) {
+    await joinLiveStream(streamId);
+  } else {
+    setStatus("Este directo ya terminó. La lista muestra los directos que siguen activos.");
+  }
+});
 document.getElementById("btn-close-live").addEventListener("click", closeLiveModal);
 document.getElementById("btn-refresh-live").addEventListener("click", loadLiveStreams);
 document.getElementById("btn-end-live").addEventListener("click", endLiveStream);
