@@ -1,0 +1,16 @@
+{
+  "name": "hilo-vivo-backend",
+  "version": "0.1.0",
+  "description": "Backend inicial para El Hilo Vivo",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1"
+  }
+}
