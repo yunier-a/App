@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>El Hilo Vivo — Comunidad y Formato Adaptable</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barra lateral de Círculos (Comunidades) -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>El Hilo Vivo</h1>
+          <span class="brand-caption">COMUNIDAD EN MOVIMIENTO</span>
+        </div>
+      </div>
+
+      <p class="section-label"><span>Tus círculos</span><span id="circles-count" class="section-count">00</span></p>
+      <nav id="circles-list" class="circles-list"></nav>
+
+      <button id="btn-new-circle" class="btn-outline">+ Crear Círculo</button>
+
+      <div class="sidebar-note">
+        <span class="sidebar-note-mark">✳</span>
+        <p>Las buenas ideas<br />crecen en comunidad.</p>
+      </div>
+    </aside>
+
+    <!-- Área principal -->
+    <main class="main-content">
+      <header class="topbar">
+        <div class="feed-tabs">
+          <button class="tab-btn active" data-feed="circle">Mi Círculo</button>
+          <button class="tab-btn" data-feed="explore">Explorar</button>
+          <button class="tab-btn" data-feed="saved">Guardados</button>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="active-circle-badge" id="active-circle-header">
+            Cargando círculo...
+          </div>
+          <button id="btn-my-profile" class="my-profile-button" type="button" aria-label="Abrir mi perfil">
+            <span class="my-profile-avatar">↗</span>
+            <span class="account-label">Entrar</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="welcome-panel">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span> TU ESPACIO COMUNITARIO</p>
+          <h2>Buenas ideas,<br /><span>mejores conversaciones.</span></h2>
+          <p class="welcome-copy">Comparte lo que sabes. Descubre lo que otros imaginan. Haz que cada hilo avance.</p>
+        </div>
+        <div class="welcome-art" aria-hidden="true">
+          <span class="art-orbit orbit-one"></span>
+          <span class="art-orbit orbit-two"></span>
+          <span class="art-spark">✳</span>
+          <span class="art-dot"></span>
+        </div>
+      </section>
+
+      <section class="stats-row" aria-label="Actividad de la comunidad">
+        <article class="stat-card">
+          <span class="stat-icon stat-icon-green">↗</span>
+          <div><p>Hilos abiertos</p><strong id="stat-thread-count">0</strong></div>
+          <span id="stat-thread-context" class="stat-caption">en este espacio</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon stat-icon-amber">✳</span>
+          <div><p>Aportes compartidos</p><strong id="stat-post-count">0</strong></div>
+          <span class="stat-caption">ideas en movimiento</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon stat-icon-blue">◉</span>
+          <div><p>Tus círculos</p><strong id="stat-circle-count">00</strong></div>
+          <span class="stat-caption">espacios para explorar</span>
+        </article>
+      </section>
+
+      <!-- Compositor Multi-Formato -->
+      <section class="composer-card">
+        <div class="composer-heading">
+          <span class="composer-avatar">T</span>
+          <div>
+            <h2>Inicia un hilo</h2>
+            <p>Una idea puede ser el comienzo de algo grande.</p>
+          </div>
+        </div>
+        <div class="composer-formats">
+          <button type="button" class="format-chip active" data-format="clip">⚡ Clip Corto</button>
+          <button type="button" class="format-chip" data-format="gallery">🖼️ Galería / Historia</button>
+          <button type="button" class="format-chip" data-format="long_video">🎬 Video Largo</button>
+        </div>
+
+        <input
+          type="text"
+          id="thread-title"
+          class="input-field"
+          placeholder="Título del hilo o tema que quieres abrir..."
+        />
+
+        <textarea
+          id="thread-body"
+          class="textarea-field"
+          rows="2"
+          placeholder="Comparte la idea inicial. Luego tú o la comunidad podrán profundizar en este mismo hilo..."
+        ></textarea>
+
+        <div class="attachment-row">
+          <label class="upload-button">
+            <input id="thread-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+            <span aria-hidden="true">＋</span> Adjuntar fotos o video
+          </label>
+          <p id="thread-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+        </div>
+        <div id="thread-file-selection" class="media-selection" aria-live="polite" hidden></div>
+
+        <div class="composer-footer">
+          <input
+            type="text"
+            id="thread-media"
+            class="input-field media-input"
+            placeholder="Enlace externo opcional"
+          />
+          <button id="btn-publish" class="btn-primary">Publicar Hilo</button>
+        </div>
+      </section>
+
+      <!-- Feed de Hilos Vivos -->
+      <section class="feed-section">
+        <div class="feed-heading">
+          <div>
+            <p class="feed-kicker">LA CONVERSACIÓN</p>
+            <h2>Hilos recientes</h2>
+            <p id="feed-summary" class="feed-summary">Ideas que la comunidad está haciendo crecer.</p>
+          </div>
+          <div class="feed-tools">
+            <label class="feed-search">
+              <span aria-hidden="true">⌕</span>
+              <input id="feed-search" type="search" placeholder="Buscar en los hilos..." aria-label="Buscar en los hilos" />
+              <kbd>/</kbd>
+            </label>
+            <label class="visually-hidden" for="feed-format-filter">Filtrar por formato</label>
+            <select id="feed-format-filter" class="feed-format-filter">
+              <option value="all">Todos los formatos</option>
+              <option value="clip">Clips</option>
+              <option value="gallery">Galerías</option>
+              <option value="long_video">Videos largos</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="content-grid">
+          <div id="feed-container" class="feed-container"></div>
+          <aside class="community-rail">
+            <section class="rail-card circle-summary-card">
+              <p class="rail-kicker">TU ESPACIO</p>
+              <div class="rail-circle-mark">✳</div>
+              <h3 id="rail-circle-name">Cargando círculo</h3>
+              <p id="rail-circle-description" class="rail-description">Las conversaciones empiezan con una idea.</p>
+              <div class="rail-divider"></div>
+              <div class="rail-metric">
+                <span>Hilos en el espacio</span>
+                <strong id="rail-thread-count">0</strong>
+              </div>
+              <div class="rail-metric">
+                <span>Respuestas de la comunidad</span>
+                <strong id="rail-reply-count">0</strong>
+              </div>
+            </section>
+            <section class="rail-card prompt-card">
+              <p class="rail-kicker">UN BUEN HILO</p>
+              <h3>Empieza con curiosidad.</h3>
+              <ul>
+                <li>Comparte algo que aprendiste.</li>
+                <li>Haz una pregunta concreta.</li>
+                <li>Añade contexto y deja espacio al diálogo.</li>
+              </ul>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal para profundizar / responder dentro de un hilo -->
+  <div id="reply-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-thread-title">Continuar el Hilo Vivo</h3>
+        <button id="btn-close-modal" class="btn-icon">✕</button>
+      </div>
+
+      <div class="composer-formats">
+        <button type="button" class="reply-format-chip active" data-format="clip">⚡ Responder con Clip</button>
+        <button type="button" class="reply-format-chip" data-format="gallery">🖼️ Sumar Galería</button>
+        <button type="button" class="reply-format-chip" data-format="long_video">🎬 Profundizar (Video Largo)</button>
+      </div>
+
+      <textarea
+        id="reply-body"
+        class="textarea-field"
+        rows="3"
+        placeholder="Aporta contexto, una respuesta en clip o una explicación profunda..."
+      ></textarea>
+
+      <div class="attachment-row">
+        <label class="upload-button">
+          <input id="reply-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+          <span aria-hidden="true">＋</span> Adjuntar fotos o video
+        </label>
+        <p id="reply-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+      </div>
+      <div id="reply-file-selection" class="media-selection" aria-live="polite" hidden></div>
+
+      <div class="modal-actions">
+        <button id="btn-submit-reply" class="btn-primary">Añadir al Hilo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="profile-modal" class="modal profile-modal hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-heading">
+    <section class="profile-dialog">
+      <header class="profile-modal-bar">
+        <h2 id="profile-modal-heading">Perfil de la comunidad</h2>
+        <button id="btn-close-profile" class="btn-icon" type="button" aria-label="Cerrar perfil">✕</button>
+      </header>
+      <div id="profile-content" class="profile-content">
+        <div class="profile-loading"><span class="loading-indicator" aria-hidden="true"></span> Cargando perfil...</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <section class="modal-card auth-card">
+      <header class="modal-header">
+        <h2 id="auth-modal-title">Qué bueno verte</h2>
+        <button id="btn-close-auth" class="btn-icon" type="button" aria-label="Cerrar">✕</button>
+      </header>
+      <p class="auth-intro">Tu cuenta mantiene tus publicaciones, perfil y guardados sincronizados.</p>
+      <form id="auth-form" class="auth-form">
+        <label id="auth-display-name-label" for="auth-display-name" hidden>Nombre visible</label>
+        <input id="auth-display-name" class="input-field" type="text" minlength="2" maxlength="40" autocomplete="nickname" placeholder="¿Cómo te llamamos?" hidden />
+        <label for="auth-email">Correo electrónico</label>
+        <input id="auth-email" class="input-field" type="email" maxlength="254" autocomplete="email" required />
+        <label for="auth-password">Contraseña</label>
+        <input id="auth-password" class="input-field" type="password" minlength="8" maxlength="128" autocomplete="current-password" required />
+        <p id="auth-message" class="auth-message" role="alert"></p>
+        <button id="auth-submit" class="btn-primary" type="submit">Iniciar sesión</button>
+      </form>
+      <button id="auth-switch" class="auth-switch" type="button">Crear cuenta nueva</button>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
