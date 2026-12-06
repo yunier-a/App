@@ -534,7 +534,9 @@ liveChatForm.addEventListener("submit", async (event) => {
     setStatus(`No se pudo enviar el comentario: ${error.message}`, true);
   } finally {
     liveChatSend.disabled = !activeRoom;
-    if (activeRoom === room) liveChatInput.focus();
+    if (activeRoom === room && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      liveChatInput.focus();
+    }
   }
 });
 document.querySelectorAll(".live-reaction-button").forEach((button) => {
