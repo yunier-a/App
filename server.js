@@ -289,7 +289,7 @@ async function createLiveKitToken(config, stream, user, role) {
     room: stream.room_name,
     canPublish: role === "publisher",
     canSubscribe: true,
-    canPublishData: false,
+    canPublishData: true,
   });
   return { token: await token.toJwt(), wsUrl: config.wsUrl };
 }
