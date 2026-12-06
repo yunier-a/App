@@ -1,7 +1,7 @@
 {
-  "name": "hilo-vivo-backend",
+  "name": "nexa-community-backend",
   "version": "0.1.0",
-  "description": "Backend inicial para El Hilo Vivo",
+  "description": "Backend para Nexa, una comunidad de personas e ideas",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
@@ -13,6 +13,7 @@
     "livekit-client": "^2.26.2",
     "livekit-server-sdk": "^2.20.1",
     "multer": "^2.5.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "web-push": "^4.0.0"
   }
 }
