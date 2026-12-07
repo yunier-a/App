@@ -3,8 +3,7 @@ const API_BASE_URL =
   new URLSearchParams(window.location.search).get("api") ||
   (window.location.protocol === "file:"
     ? DEFAULT_API_BASE_URL
-    : ["localhost", "127.0.0.1"].includes(window.location.hostname) ||
-      window.location.origin === DEFAULT_API_BASE_URL
+    : (window.location.protocol === "http:" || window.location.protocol === "https:")
       ? ""
       : DEFAULT_API_BASE_URL);
 window.API_BASE_URL = API_BASE_URL;

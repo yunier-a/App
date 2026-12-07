@@ -4,13 +4,16 @@ const API_BASE_URL =
   window.API_BASE_URL ||
   (window.location.protocol === "file:"
     ? DEFAULT_API_BASE_URL
-    : ["localhost", "127.0.0.1"].includes(window.location.hostname) ||
-      window.location.origin === DEFAULT_API_BASE_URL
+    : (window.location.protocol === "http:" || window.location.protocol === "https:")
       ? ""
       : DEFAULT_API_BASE_URL);
+const livekitServer = API_BASE_URL || window.location.origin;
 const { Room, RoomEvent } = await import(
-  `${API_BASE_URL.replace(/\/+$/, "")}/vendor/livekit/livekit-client.esm.mjs`
-);
+  `${livekitServer.replace(/\/+$/, "")}/vendor/livekit/livekit-client.esm.mjs`
+).catch((err) => {
+  console.warn("No se pudo cargar la librería LiveKit client:", err);
+  return {};
+});
 const liveModal = document.getElementById("live-modal");
 const liveList = document.getElementById("live-list");
 const liveStatus = document.getElementById("live-status");

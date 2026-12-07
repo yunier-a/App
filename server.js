@@ -132,12 +132,31 @@ const profileImageUpload = multer({
   },
 });
 
-const allowedOrigins = new Set(
-  (process.env.FRONTEND_ORIGINS || "")
+const defaultOrigins = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://10.0.2.2:3000",
+  "https://app-nrq8.onrender.com",
+  "https://appassets.androidplatform.net",
+  "file://",
+  "null",
+];
+
+const allowedOrigins = new Set([
+  ...defaultOrigins,
+  ...(process.env.FRONTEND_ORIGINS || "")
     .split(",")
     .map((origin) => origin.trim())
-    .filter(Boolean)
-);
+    .filter(Boolean),
+]);
+
+function isAllowedOrigin(origin, ownOrigin) {
+  if (!origin) return true;
+  if (origin === ownOrigin) return true;
+  if (allowedOrigins.has(origin)) return true;
+  return false;
+}
+
 const moderatorEmails = new Set(
   (process.env.ADMIN_EMAILS || "")
     .split(",")
@@ -147,7 +166,11 @@ const moderatorEmails = new Set(
 
 app.use(cors({
   origin(origin, callback) {
-    callback(null, Boolean(origin && allowedOrigins.has(origin)));
+    if (!origin || allowedOrigins.has(origin)) {
+      callback(null, true);
+    } else {
+      callback(null, false);
+    }
   },
   credentials: true,
 }));
@@ -280,7 +303,7 @@ app.use((req, res, next) => {
 
   const origin = req.get("origin");
   const ownOrigin = `${req.protocol}://${req.get("host")}`;
-  if (!origin || (origin !== ownOrigin && !allowedOrigins.has(origin))) {
+  if (!isAllowedOrigin(origin, ownOrigin)) {
     res.status(403).json({ error: "Origen no autorizado para esta acción." });
     return;
   }
@@ -395,7 +418,9 @@ async function sendPushNotification(userId, kind, actorName, payload = {}) {
         }, JSON.stringify({
           title,
           body,
-          url: payload.streamId
+          url: payload.conversationId
+            ? `/?conversation=${encodeURIComponent(payload.conversationId)}`
+            : payload.streamId
             ? `/?live=${encodeURIComponent(payload.streamId)}`
             : payload.threadId
               ? `/?thread=${encodeURIComponent(payload.threadId)}`
@@ -2730,7 +2755,9 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
       client.release();
     }
     recipients.forEach((recipient) => {
-      void sendPushNotification(recipient.id, "message", req.user.displayName);
+      void sendPushNotification(recipient.id, "message", req.user.displayName, {
+        conversationId: req.params.conversationId,
+      });
     });
     const message = result.rows[0];
     return res.status(201).json({
