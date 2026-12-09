@@ -59,6 +59,7 @@ const state = {
   activeConversationId: null,
   activeConversationUpdatedAt: null,
   activeConversation: null,
+  selectedMessageId: null,
   conversationListFilter: "all",
   messagingPreferences: {
     allowFrom: "everyone",
@@ -1869,6 +1870,9 @@ async function selectConversation(conversation) {
   state.activeConversationId = conversation.id;
   state.activeConversation = conversation;
   state.activeConversationUpdatedAt = conversation.updatedAt || null;
+  state.selectedMessageId = null;
+  document.getElementById("message-action-toolbar").hidden = false;
+  document.getElementById("selected-message-emoji-picker").hidden = true;
   messagesDialogEl.classList.add("has-active-conversation");
   const title = conversation.isGroup
     ? conversation.title || (conversation.members || []).map((member) => member.displayName).join(", ")
@@ -1882,13 +1886,20 @@ async function selectConversation(conversation) {
   const moreMenu = document.getElementById("conversation-more-menu");
   moreMenu.hidden = true;
   document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
-  document.getElementById("btn-toggle-mute-chat").innerHTML = conversation.muted
-    ? '<span aria-hidden="true">🔔</span> Activar notificaciones'
-    : '<span aria-hidden="true">🔕</span> Silenciar';
-  document.getElementById("btn-toggle-restrict-chat").innerHTML = conversation.restricted
-    ? '<span aria-hidden="true">↩</span> Quitar restricción'
-    : '<span aria-hidden="true">⏱</span> Restringir';
+  document.querySelector("#btn-toggle-mute-chat .conversation-menu-copy strong").textContent =
+    conversation.muted ? "Activar avisos" : "Silenciar avisos";
+  document.querySelector("#btn-toggle-mute-chat .conversation-menu-copy small").textContent =
+    conversation.muted ? "Volver a recibir avisos de este chat" : "Dejar de recibir avisos de este chat";
+  document.querySelector("#btn-toggle-mute-chat .icon-3d").textContent =
+    conversation.muted ? "🔔" : "🔕";
+  document.querySelector("#btn-toggle-restrict-chat .conversation-menu-copy strong").textContent =
+    conversation.restricted ? "Quitar restricción" : "Restringir conversación";
+  document.querySelector("#btn-toggle-restrict-chat .conversation-menu-copy small").textContent =
+    conversation.restricted ? "Restaurar el contacto normal" : "Limitar el contacto y pausar avisos";
+  document.querySelector("#btn-toggle-restrict-chat .icon-3d").textContent =
+    conversation.restricted ? "↩️" : "⏳";
   document.getElementById("btn-block-chat").hidden = conversation.isGroup;
+  document.getElementById("btn-report-chat").hidden = conversation.isGroup;
   document.getElementById("conversation-call-actions").hidden = conversation.isGroup;
   document.getElementById("message-form").hidden = false;
   await loadPinnedMessages(conversation.id);
@@ -2050,6 +2061,46 @@ async function setTypingStatus(typing, refresh = false) {
   }
 }
 
+function selectMessage(messageElement) {
+  const toolbar = document.getElementById("message-action-toolbar");
+  const picker = document.getElementById("selected-message-emoji-picker");
+  document.querySelectorAll(".message-bubble.is-selected").forEach((message) => {
+    message.classList.remove("is-selected");
+    message.removeAttribute("aria-current");
+  });
+  if (!messageElement) {
+    state.selectedMessageId = null;
+    toolbar.hidden = !state.activeConversationId;
+    picker.hidden = true;
+    document.getElementById("selected-message-summary").textContent =
+      "Selecciona un mensaje para fijarlo o reaccionar.";
+    document.getElementById("btn-pin-selected-message").disabled = true;
+    document.getElementById("btn-like-selected-message").disabled = true;
+    document.getElementById("btn-react-selected-message").disabled = true;
+    return;
+  }
+
+  state.selectedMessageId = messageElement.dataset.messageId;
+  messageElement.classList.add("is-selected");
+  messageElement.setAttribute("aria-current", "true");
+  toolbar.hidden = false;
+  picker.hidden = true;
+  const sender = messageElement.querySelector("small")?.textContent.split(" · ")[0] || "Mensaje";
+  const body = messageElement.querySelector("p")?.textContent.trim();
+  document.getElementById("selected-message-summary").textContent =
+    `${sender}: ${body ? body.slice(0, 90) : "contenido multimedia"}`;
+  const pinned = messageElement.dataset.isPinned === "true";
+  document.getElementById("btn-pin-selected-label").textContent =
+    pinned ? "Quitar fijado" : "Fijar mensaje";
+  document.getElementById("btn-pin-selected-message").setAttribute(
+    "aria-label",
+    pinned ? "Quitar fijado al mensaje seleccionado" : "Fijar mensaje seleccionado"
+  );
+  document.getElementById("btn-pin-selected-message").disabled = false;
+  document.getElementById("btn-like-selected-message").disabled = false;
+  document.getElementById("btn-react-selected-message").disabled = false;
+}
+
 async function loadMessages(conversationId) {
   const messagesList = document.getElementById("messages-list");
   const distanceFromBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight;
@@ -2065,6 +2116,7 @@ async function loadMessages(conversationId) {
     if (state.activeConversationId !== conversationId) return;
     if (messages.length === 0) {
       messagesList.innerHTML = '<p class="social-empty">Saluda y empieza la conversación.</p>';
+      selectMessage(null);
       return;
     }
 
@@ -2083,20 +2135,16 @@ async function loadMessages(conversationId) {
           : "Enviado"
         : "";
       const reactions = (message.reactions || []).map((reaction) =>
-        `<button class="message-reaction ${reaction.reactedByMe ? "is-selected" : ""}" type="button" data-reaction-message="${escapeHTML(message.id)}" data-reaction-emoji="${escapeHTML(reaction.emoji)}">${escapeHTML(reaction.emoji)} ${reaction.count}</button>`
+        `<span class="message-reaction${reaction.reactedByMe ? " is-selected" : ""}">${escapeHTML(reaction.emoji)} ${reaction.count}</span>`
       ).join("");
+      const senderName = message.isMine ? "Tú" : message.senderName;
       return `
-        <article id="message-${escapeHTML(message.id)}" class="message-bubble ${message.isMine ? "mine" : ""}">
+        <article id="message-${escapeHTML(message.id)}" class="message-bubble ${message.isMine ? "mine" : ""}" data-message-id="${escapeHTML(message.id)}" data-is-pinned="${Boolean(message.pinned)}" tabindex="0" aria-label="Mensaje de ${escapeHTML(senderName)}. Selecciona para abrir sus acciones.">
           ${message.body ? `<p>${linkifyChatText(message.body)}</p>` : ""}
           ${message.sharedContact ? `<div class="shared-contact-card"><span aria-hidden="true">♙</span><button class="shared-contact-link" type="button" data-shared-contact="${escapeHTML(message.sharedContact.displayName)}">${escapeHTML(message.sharedContact.displayName)}</button><small>Contacto de Nexa</small></div>` : ""}
           ${renderChatMedia(message.mediaItems)}
-          <small>${message.isMine ? "Tú" : escapeHTML(message.senderName)} · ${escapeHTML(time)}${receipt ? ` · ${escapeHTML(receipt)}` : ""}</small>
-          <div class="message-actions">
-            ${message.pinned ? '<span class="message-pinned-indicator">📌 Fijado</span>' : `<button class="message-pin-button" type="button" data-pin-message="${escapeHTML(message.id)}">📌 Fijar</button>`}
-            <button class="message-like-button" type="button" data-reaction-message="${escapeHTML(message.id)}" data-reaction-emoji="❤️" aria-label="Dar me gusta al mensaje">♡</button>
-            <button class="message-react-button" type="button" data-reaction-menu="${escapeHTML(message.id)}" aria-label="Reaccionar con emoji">☺</button>
-          </div>
-          <div class="message-reactions">${reactions}</div>
+          <small>${escapeHTML(senderName)} · ${escapeHTML(time)}${receipt ? ` · ${escapeHTML(receipt)}` : ""}</small>
+          ${reactions ? `<div class="message-reactions" aria-label="Reacciones recibidas">${reactions}</div>` : ""}
           ${message.isMine ? "" : `<button class="report-inline btn-message-report" type="button" data-report-id="${escapeHTML(message.id)}">Reportar mensaje</button>`}
         </article>
       `;
@@ -2107,27 +2155,26 @@ async function loadMessages(conversationId) {
     messagesList.querySelectorAll("[data-shared-contact]").forEach((button) => {
       button.onclick = () => void openProfile(button.dataset.sharedContact);
     });
-    messagesList.querySelectorAll("[data-pin-message]").forEach((button) => {
-      button.onclick = () => void pinMessage(button.dataset.pinMessage);
+    messagesList.querySelectorAll(".message-bubble").forEach((messageElement) => {
+      messageElement.addEventListener("click", (event) => {
+        if (event.target.closest("button, a, input, video, audio")) return;
+        selectMessage(messageElement);
+      });
+      messageElement.addEventListener("keydown", (event) => {
+        if (event.target !== messageElement || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        selectMessage(messageElement);
+      });
     });
-    messagesList.querySelectorAll("[data-reaction-message]").forEach((button) => {
-      button.onclick = () => void toggleMessageReaction(
-        button.dataset.reactionMessage,
-        button.dataset.reactionEmoji
-      );
-    });
-    messagesList.querySelectorAll("[data-reaction-menu]").forEach((button) => {
-      button.onclick = () => {
-        const picker = document.getElementById("message-emoji-picker");
-        picker.dataset.messageId = button.dataset.reactionMenu;
-        picker.hidden = !picker.hidden;
-        picker.focus();
-      };
-    });
-    document.getElementById("message-emoji-picker").innerHTML =
-      ["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) =>
-        `<button type="button" class="message-emoji-option" data-emoji="${emoji}">${emoji}</button>`
-      ).join("");
+    const emojiOptions = ["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) =>
+      `<button type="button" class="message-emoji-option" data-emoji="${emoji}">${emoji}</button>`
+    ).join("");
+    document.getElementById("message-emoji-picker").innerHTML = emojiOptions;
+    document.getElementById("selected-message-emoji-picker").innerHTML = emojiOptions;
+    const selectedMessage = state.selectedMessageId
+      ? document.getElementById(`message-${state.selectedMessageId}`)
+      : null;
+    selectMessage(selectedMessage);
     messagesList.scrollTop = stickToBottom ? messagesList.scrollHeight : previousScroll;
   } catch (error) {
     messagesList.innerHTML = `<p class="social-error">${escapeHTML(error.message)}</p>`;
@@ -2818,6 +2865,10 @@ document.getElementById("btn-close-messaging-settings").onclick = () => {
   document.getElementById("messaging-settings-panel").hidden = true;
   document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
 };
+function closeConversationMoreMenu() {
+  document.getElementById("conversation-more-menu").hidden = true;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+}
 document.getElementById("btn-conversation-more").onclick = () => {
   const menu = document.getElementById("conversation-more-menu");
   menu.hidden = !menu.hidden;
@@ -2826,8 +2877,7 @@ document.getElementById("btn-conversation-more").onclick = () => {
 document.addEventListener("click", (event) => {
   const target = event.target;
   if (!target.closest(".conversation-more-wrap")) {
-    document.getElementById("conversation-more-menu").hidden = true;
-    document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+    closeConversationMoreMenu();
   }
   if (!target.closest("#messaging-settings-panel") && !target.closest("#btn-messaging-settings")) {
     document.getElementById("messaging-settings-panel").hidden = true;
@@ -2839,27 +2889,39 @@ document.addEventListener("click", (event) => {
   }
 });
 document.getElementById("btn-toggle-mute-chat").onclick = () => {
+  closeConversationMoreMenu();
   if (state.activeConversation) {
     void updateConversationSettings({ muted: !state.activeConversation.muted });
   }
 };
 document.getElementById("btn-toggle-restrict-chat").onclick = () => {
+  closeConversationMoreMenu();
   if (state.activeConversation) {
     const restricted = !state.activeConversation.restricted;
     void updateConversationSettings({ restricted, muted: restricted ? true : false });
   }
 };
+document.getElementById("btn-report-chat").onclick = () => {
+  closeConversationMoreMenu();
+  const conversation = state.activeConversation;
+  if (!conversation || conversation.isGroup || !conversation.otherUserId) return;
+  openReportForm("user", conversation.otherUserId, `la cuenta ${conversation.otherUserName}`);
+};
 document.getElementById("btn-delete-chat").onclick = async () => {
-  if (!state.activeConversationId || !window.confirm("¿Eliminar este chat de tu bandeja? No se eliminará para los demás.")) return;
+  closeConversationMoreMenu();
+  if (!state.activeConversationId || !window.confirm("¿Eliminar esta conversación de tu bandeja? No se eliminará para la otra persona.")) return;
   try {
     await apiRequest(`/api/conversations/${encodeURIComponent(state.activeConversationId)}`, { method: "DELETE" });
     state.activeConversationId = null;
     state.activeConversation = null;
     state.activeConversationUpdatedAt = null;
+    state.selectedMessageId = null;
     window.clearInterval(typingPollingTimer);
     document.querySelector(".conversation-actions").hidden = true;
     document.getElementById("message-form").hidden = true;
     document.getElementById("pinned-messages").hidden = true;
+    document.getElementById("message-action-toolbar").hidden = true;
+    document.getElementById("selected-message-emoji-picker").hidden = true;
     messagesDialogEl.classList.remove("has-active-conversation");
     conversationHeadingContentEl.innerHTML = '<div><strong>Elige una conversación</strong><small>El chat se eliminó de tu bandeja.</small></div>';
     document.getElementById("messages-list").innerHTML = "";
@@ -2869,15 +2931,21 @@ document.getElementById("btn-delete-chat").onclick = async () => {
   }
 };
 document.getElementById("btn-block-chat").onclick = async () => {
+  closeConversationMoreMenu();
   const name = state.activeConversation?.otherUserName;
   if (!name || !window.confirm(`¿Bloquear a ${name}? No podrá escribirte ni ver tu contenido.`)) return;
   try {
     await apiRequest(`/api/profiles/${encodeURIComponent(name)}/block`, { method: "POST" });
     state.activeConversationId = null;
     state.activeConversation = null;
+    state.activeConversationUpdatedAt = null;
+    state.selectedMessageId = null;
+    window.clearInterval(typingPollingTimer);
     document.querySelector(".conversation-actions").hidden = true;
     document.getElementById("message-form").hidden = true;
     document.getElementById("pinned-messages").hidden = true;
+    document.getElementById("message-action-toolbar").hidden = true;
+    document.getElementById("selected-message-emoji-picker").hidden = true;
     messagesDialogEl.classList.remove("has-active-conversation");
     document.getElementById("messages-list").innerHTML = "";
     await loadConversations();
@@ -2963,24 +3031,43 @@ document.getElementById("message-body").addEventListener("input", (event) => {
 });
 document.getElementById("btn-message-emoji").onclick = () => {
   const picker = document.getElementById("message-emoji-picker");
-  picker.dataset.messageId = "";
   picker.hidden = !picker.hidden;
 };
 document.getElementById("message-emoji-picker").addEventListener("click", (event) => {
   const button = event.target.closest("[data-emoji]");
   if (!button) return;
   const picker = event.currentTarget;
-  const messageId = picker.dataset.messageId;
-  if (messageId) {
-    void toggleMessageReaction(messageId, button.dataset.emoji);
-  } else {
-    const input = document.getElementById("message-body");
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-    input.setRangeText(button.dataset.emoji, start, end, "end");
-    input.focus();
-  }
+  const input = document.getElementById("message-body");
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  input.setRangeText(button.dataset.emoji, start, end, "end");
+  input.focus();
   picker.hidden = true;
+});
+document.getElementById("btn-pin-selected-message").onclick = () => {
+  if (!state.selectedMessageId) return;
+  const selected = document.getElementById(`message-${state.selectedMessageId}`);
+  if (selected?.dataset.isPinned === "true") {
+    void unpinMessage(state.selectedMessageId);
+  } else {
+    void pinMessage(state.selectedMessageId);
+  }
+};
+document.getElementById("btn-like-selected-message").onclick = () => {
+  if (state.selectedMessageId) void toggleMessageReaction(state.selectedMessageId, "❤️");
+};
+document.getElementById("btn-react-selected-message").onclick = () => {
+  if (!state.selectedMessageId) return;
+  const picker = document.getElementById("selected-message-emoji-picker");
+  picker.hidden = !picker.hidden;
+  if (!picker.hidden) picker.querySelector("button")?.focus();
+};
+document.getElementById("btn-clear-selected-message").onclick = () => selectMessage(null);
+document.getElementById("selected-message-emoji-picker").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-emoji]");
+  if (!button || !state.selectedMessageId) return;
+  void toggleMessageReaction(state.selectedMessageId, button.dataset.emoji);
+  event.currentTarget.hidden = true;
 });
 document.getElementById("btn-message-contact").onclick = shareContact;
 document.getElementById("btn-start-audio-call").onclick = () => void startPrivateCall("audio");

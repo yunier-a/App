@@ -462,22 +462,60 @@
             </div>
             <div class="conversation-actions" hidden>
               <div id="conversation-call-actions" class="conversation-call-actions">
-                <button id="btn-start-audio-call" class="conversation-icon-action" type="button" aria-label="Iniciar llamada de voz" title="Llamada de voz">☎</button>
-                <button id="btn-start-video-call" class="conversation-icon-action" type="button" aria-label="Iniciar videollamada" title="Videollamada">▣</button>
+                <button id="btn-start-audio-call" class="conversation-icon-action" type="button" aria-label="Iniciar llamada de voz" title="Llamada de voz"><span class="icon-3d icon-3d--call" aria-hidden="true">📞</span></button>
+                <button id="btn-start-video-call" class="conversation-icon-action" type="button" aria-label="Iniciar videollamada" title="Videollamada"><span class="icon-3d icon-3d--video" aria-hidden="true">📹</span></button>
               </div>
               <div class="conversation-more-wrap">
-                <button id="btn-conversation-more" class="conversation-icon-action" type="button" aria-label="Más opciones del chat" aria-controls="conversation-more-menu" aria-expanded="false" title="Más opciones">•••</button>
-                <div id="conversation-more-menu" class="conversation-more-menu" hidden>
-                  <button id="btn-toggle-mute-chat" type="button"><span aria-hidden="true">🔕</span> Silenciar</button>
-                  <button id="btn-toggle-restrict-chat" type="button"><span aria-hidden="true">⏱</span> Restringir</button>
-                  <button id="btn-block-chat" type="button"><span aria-hidden="true">⊘</span> Bloquear</button>
+                <button id="btn-conversation-more" class="conversation-icon-action" type="button" aria-label="Más opciones del chat" aria-controls="conversation-more-menu" aria-expanded="false" title="Más opciones"><span class="icon-3d icon-3d--settings" aria-hidden="true">⚙️</span></button>
+                <div id="conversation-more-menu" class="conversation-more-menu" role="group" aria-label="Opciones de la conversación" hidden>
+                  <button id="btn-toggle-mute-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--mute" aria-hidden="true">🔕</span>
+                    <span class="conversation-menu-copy"><strong>Silenciar avisos</strong><small>Dejar de recibir avisos de este chat</small></span>
+                  </button>
+                  <button id="btn-toggle-restrict-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--restrict" aria-hidden="true">⏳</span>
+                    <span class="conversation-menu-copy"><strong>Restringir conversación</strong><small>Limitar el contacto y pausar avisos</small></span>
+                  </button>
+                  <button id="btn-block-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--block" aria-hidden="true">🚫</span>
+                    <span class="conversation-menu-copy"><strong>Bloquear cuenta</strong><small>Impedir que esta persona te contacte</small></span>
+                  </button>
+                  <button id="btn-report-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--report" aria-hidden="true">🚩</span>
+                    <span class="conversation-menu-copy"><strong>Reportar cuenta</strong><small>Enviar un reporte al equipo de Nexa</small></span>
+                  </button>
                   <hr />
-                  <button id="btn-delete-chat" class="is-danger" type="button"><span aria-hidden="true">⌫</span> Eliminar chat</button>
+                  <button id="btn-delete-chat" class="conversation-menu-item is-danger" type="button">
+                    <span class="icon-3d icon-3d--delete" aria-hidden="true">🗑️</span>
+                    <span class="conversation-menu-copy"><strong>Eliminar conversación</strong><small>Quitarla de tu bandeja, no de la otra persona</small></span>
+                  </button>
                 </div>
               </div>
             </div>
           </div>
           <div id="pinned-messages" class="pinned-messages" hidden></div>
+          <section id="message-action-toolbar" class="message-action-toolbar" aria-label="Acciones del mensaje seleccionado" hidden>
+            <div class="message-action-context">
+              <strong>Acciones del mensaje</strong>
+              <small id="selected-message-summary">Selecciona un mensaje para fijarlo o reaccionar.</small>
+            </div>
+            <div class="message-action-buttons">
+              <button id="btn-pin-selected-message" class="message-action-button" type="button" disabled>
+                <span class="icon-3d icon-3d--pin" aria-hidden="true">📌</span>
+                <span id="btn-pin-selected-label">Fijar</span>
+              </button>
+              <button id="btn-like-selected-message" class="message-action-button" type="button" aria-label="Dar me gusta al mensaje seleccionado" disabled>
+                <span class="icon-3d icon-3d--like" aria-hidden="true">❤️</span>
+                <span>Me gusta</span>
+              </button>
+              <button id="btn-react-selected-message" class="message-action-button" type="button" aria-label="Elegir una reacción para el mensaje seleccionado" disabled>
+                <span class="icon-3d icon-3d--reaction" aria-hidden="true">😊</span>
+                <span>Reaccionar</span>
+              </button>
+              <button id="btn-clear-selected-message" class="message-action-clear" type="button" aria-label="Cerrar acciones del mensaje">✕</button>
+            </div>
+            <div id="selected-message-emoji-picker" class="selected-message-emoji-picker" role="group" aria-label="Reacciones con emoji" hidden></div>
+          </section>
           <p id="conversation-typing" class="conversation-typing" role="status" aria-live="polite" hidden></p>
           <div id="messages-list" class="messages-list">
             <p class="social-empty">Tus mensajes aparecerán aquí.</p>
@@ -493,7 +531,7 @@
               <button id="btn-message-audio" class="message-tool-button" type="button" aria-label="Grabar mensaje de voz" title="Grabar mensaje de voz">🎙</button>
               <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje" title="Enviar"><span aria-hidden="true">➤</span></button>
             </div>
-            <div id="message-emoji-picker" class="message-emoji-picker" role="group" aria-label="Emojis" hidden></div>
+            <div id="message-emoji-picker" class="message-emoji-picker" role="group" aria-label="Emojis para el mensaje" hidden></div>
             <div id="message-attachment-preview" class="message-attachment-preview" aria-live="polite" hidden></div>
           </form>
         </section>
