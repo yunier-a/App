@@ -2,6 +2,15 @@ const fs = require("fs");
 const path = require("path");
 const { Pool } = require("pg");
 
+const MIGRATIONS = [
+  "001_initial.sql",
+  "002_push_subscriptions.sql",
+  "003_creator_mode.sql",
+  "004_creator_metrics.sql",
+  "005_creator_content_ids.sql",
+  "006_messaging_features.sql",
+];
+
 const pool = process.env.DATABASE_URL
   ? new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -13,22 +22,25 @@ const pool = process.env.DATABASE_URL
     })
   : null;
 
-async function initializeDatabase(initialState) {
-  if (!pool) return initialState;
+async function applyMigrations(database = pool) {
+  if (!database) {
+    throw new Error("DATABASE_URL es obligatorio para aplicar las migraciones.");
+  }
 
-  for (const migrationName of [
-    "001_initial.sql",
-    "002_push_subscriptions.sql",
-    "003_creator_mode.sql",
-    "004_creator_metrics.sql",
-    "005_creator_content_ids.sql",
-  ]) {
+  for (const migrationName of MIGRATIONS) {
     const migration = fs.readFileSync(
       path.join(__dirname, "migrations", migrationName),
       "utf8"
     );
-    await pool.query(migration);
+    await database.query(migration);
+    console.log(`Migración aplicada: ${migrationName}`);
   }
+}
+
+async function initializeDatabase(initialState) {
+  if (!pool) return initialState;
+
+  await applyMigrations(pool);
 
   const result = await pool.query(
     "SELECT value FROM app_state WHERE key = $1",
@@ -54,4 +66,4 @@ async function persistState(state, database = pool) {
   );
 }
 
-module.exports = { pool, initializeDatabase, persistState };
+module.exports = { pool, applyMigrations, initializeDatabase, persistState };

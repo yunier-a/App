@@ -4,7 +4,8 @@
   "description": "Backend para Nexa, una comunidad de personas e ideas",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "migrate": "node migrate.js"
   },
   "dependencies": {
     "cloudinary": "^2.11.0",
