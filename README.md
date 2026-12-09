@@ -12,6 +12,10 @@ En Android, abre Nexa en Chrome y usa **Añadir a pantalla de inicio** o **Insta
 
 El favicon, el icono del encabezado y el icono ofrecido al instalar la app cambian automáticamente usando la fecha local del dispositivo: primavera (marzo–mayo), verano (junio–agosto), otoño (septiembre–noviembre) e invierno (diciembre–febrero), según el calendario del hemisferio norte. Los iconos de una app ya añadida a la pantalla de inicio pueden quedar guardados por el sistema hasta que se actualice o se vuelva a añadir.
 
+## Apariencia
+
+Abre **Temas** en la barra superior para elegir Aurora, Océano, Atardecer, Bosque o Minimal. Cada paleta cambia los colores y el estilo de las tarjetas; el botón **Tema** alterna entre modo claro y oscuro. La selección se guarda en el dispositivo y navegador actuales.
+
 Sin `DATABASE_URL`, el servidor conserva el modo demo en memoria: no se habilitan cuentas y el contenido se reinicia al apagarlo. Para desarrollar con cuentas y persistencia, configura `DATABASE_URL` con una base PostgreSQL y reinicia el servidor. La conexión sigue la configuración TLS de la URL; usa `DATABASE_SSL=true` para exigir TLS o `DATABASE_SSL=false` solo si tu PostgreSQL local no ofrece TLS.
 
 En Render, crea una base PostgreSQL y añade su URL interna como variable `DATABASE_URL` en el servicio web. El backend aplica al arrancar las migraciones `001_initial.sql` a `005_creator_content_ids.sql`, y guarda perfiles, sesiones, guardados, suscripciones push, preferencias de perfil, métricas de creador y el estado social en PostgreSQL. No pegues la URL ni contraseñas en el código o en el repositorio. El modo recomendado es servir la interfaz desde el dominio del backend. Si mantienes una interfaz estática en otro dominio, añade su origen HTTPS exacto a `FRONTEND_ORIGINS`; el backend limita CORS y valida el origen de las operaciones autenticadas.
