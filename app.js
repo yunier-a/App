@@ -104,6 +104,9 @@ const authFormEl = document.getElementById("auth-form");
 const messagesModalEl = document.getElementById("messages-modal");
 const messagesDialogEl = document.querySelector(".messages-dialog");
 const conversationHeadingContentEl = document.getElementById("conversation-heading-content");
+const communitiesModalEl = document.getElementById("communities-modal");
+const communitiesModalListEl = document.getElementById("communities-modal-list");
+const createCommunityFormEl = document.getElementById("create-community-form");
 const notificationsModalEl = document.getElementById("notifications-modal");
 const reportModalEl = document.getElementById("report-modal");
 const messageToastRegionEl = document.getElementById("message-toast-region");
@@ -412,10 +415,6 @@ function renderMediaItems(items, threadId = "", postId = "") {
 async function loadCircles() {
   const circles = await apiRequest("/api/circles");
   state.circles = circles;
-
-  if (!state.activeCircleId && circles.length > 0) {
-    state.activeCircleId = circles[0].id;
-  }
 }
 
 // Cargar hilos según el feed activo ("circle" o "explore")
@@ -641,9 +640,11 @@ function renderCircles() {
   const circleCount = String(state.circles.length).padStart(2, "0");
   document.getElementById("circles-count").textContent = circleCount;
   document.getElementById("stat-circle-count").textContent = circleCount;
+  document.getElementById("circle-empty-state").hidden = state.circles.length > 0;
   state.circles.forEach((circle) => {
     const btn = document.createElement("button");
     btn.className = `circle-item ${circle.id === state.activeCircleId ? "active" : ""}`;
+    btn.type = "button";
     btn.innerHTML = `
       <strong>${escapeHTML(circle.name)}</strong>
       <small>${escapeHTML(circle.description)}</small>
@@ -657,15 +658,34 @@ function renderCircles() {
     };
     circlesListEl.appendChild(btn);
   });
+  communitiesModalListEl.innerHTML = state.circles.length
+    ? state.circles.map((circle) => `
+      <button class="community-picker-option ${circle.id === state.activeCircleId ? "is-active" : ""}" type="button" data-community-id="${escapeHTML(circle.id)}">
+        <span class="community-picker-mark" aria-hidden="true">✦</span>
+        <span><strong>${escapeHTML(circle.name)}</strong><small>${escapeHTML(circle.description)}</small></span>
+      </button>
+    `).join("")
+    : '<p class="community-picker-empty">Todavía no hay comunidades. Crea la primera y dale forma con tus ideas.</p>';
 
   const activeCircle = state.circles.find((c) => c.id === state.activeCircleId);
   activeCircleHeaderEl.textContent =
     state.currentFeed === "circle"
-      ? `Círculo activo: ${activeCircle ? activeCircle.name : ""}`
+      ? activeCircle ? `Comunidad activa: ${activeCircle.name}` : "Para ti"
       : state.currentFeed === "saved"
         ? "Tus publicaciones guardadas"
-        : "Explorando hilos vivos de toda la red";
+        : "Explorando publicaciones de toda la red";
   updateDashboardMetrics();
+}
+
+function openCommunitiesModal() {
+  renderCircles();
+  document.getElementById("community-create-message").textContent = "";
+  communitiesModalEl.classList.remove("hidden");
+  document.getElementById("community-name").focus();
+}
+
+function closeCommunitiesModal() {
+  communitiesModalEl.classList.add("hidden");
 }
 
 function updateDashboardMetrics() {
@@ -688,23 +708,25 @@ function updateDashboardMetrics() {
       : state.currentFeed === "saved"
         ? "guardados por ti"
         : "en toda la red";
-  document.getElementById("rail-circle-name").textContent = activeCircle?.name || "Explora la comunidad";
+  document.getElementById("rail-circle-name").textContent = activeCircle?.name || "Tu comunidad";
   document.getElementById("rail-circle-description").textContent =
-    activeCircle?.description || "Descubre ideas y conversaciones de todos los círculos.";
+    activeCircle?.description || "Las comunidades aparecerán aquí cuando las crees o te unas.";
   document.getElementById("rail-thread-count").textContent = circleThreads.length;
   document.getElementById("rail-reply-count").textContent = replyCount;
   document.getElementById("feed-heading-title").textContent =
     state.currentFeed === "circle"
-      ? "Publicaciones"
+      ? activeCircle?.name || "Para ti"
       : state.currentFeed === "saved"
         ? "Guardados"
-        : "Explorar la comunidad";
+        : "Explorar";
   document.getElementById("feed-summary").textContent =
     state.currentFeed === "circle"
-      ? "Las últimas publicaciones y momentos de tu comunidad."
+        ? activeCircle
+          ? `Publicaciones de ${activeCircle.name}.`
+          : "Ideas y momentos recientes de toda la comunidad."
       : state.currentFeed === "saved"
         ? "Hilos que guardaste para volver a ellos."
-        : "Conversaciones recientes de todos los círculos.";
+          : "Descubre publicaciones y personas nuevas.";
 }
 
 // Renderizar Feed
@@ -736,8 +758,18 @@ function renderFeed() {
   if (!state.threads || state.threads.length === 0) {
     feedContainerEl.innerHTML = `
       <div class="feed-message-card empty-card">
-        <span class="message-icon">✳</span>
-        <div><strong>${state.currentFeed === "saved" ? "Aún no tienes guardados" : "Este hilo empieza contigo"}</strong><p>${state.currentFeed === "saved" ? "Guarda publicaciones interesantes para encontrarlas aquí." : "Aún no hay publicaciones aquí. Comparte una idea para abrir la conversación."}</p></div>
+        <span class="message-icon" aria-hidden="true">✦</span>
+        <div>
+          <strong>${state.currentFeed === "saved" ? "Aún no tienes guardados" : state.circles.length ? "Tu feed empieza aquí" : "La comunidad empieza contigo"}</strong>
+          <p>${state.currentFeed === "saved"
+    ? "Guarda publicaciones interesantes para encontrarlas aquí."
+    : state.circles.length
+      ? "Cuando publiques, tus ideas aparecerán aquí."
+      : "No hay comunidades ni publicaciones de muestra. Crea la primera comunidad para empezar."}</p>
+          ${state.currentFeed !== "saved" && !state.circles.length
+    ? '<button class="empty-state-create" type="button" data-create-community>Crear comunidad</button>'
+    : ""}
+        </div>
       </div>
     `;
     return;
@@ -3267,7 +3299,8 @@ document.getElementById("btn-publish").onclick = async () => {
   if (!validateSelectedFiles(files)) return;
 
   if (!state.activeCircleId) {
-    alert("Selecciona o crea un círculo primero.");
+    closeCreatePostModal();
+    openCommunitiesModal();
     return;
   }
 
@@ -3416,6 +3449,8 @@ appDockEl?.addEventListener("click", (event) => {
     updateTabUI();
     renderCircles();
     void loadThreads();
+  } else if (action === "communities") {
+    openCommunitiesModal();
   } else if (action === "create") {
     openCreatePostModal(button);
   } else if (action === "notifications") {
@@ -3423,6 +3458,58 @@ appDockEl?.addEventListener("click", (event) => {
   } else if (action === "profile") {
     document.getElementById("btn-my-profile")?.click();
   }
+});
+
+document.getElementById("btn-new-circle").onclick = openCommunitiesModal;
+document.getElementById("btn-close-communities").onclick = closeCommunitiesModal;
+communitiesModalEl.addEventListener("click", (event) => {
+  if (event.target === communitiesModalEl) closeCommunitiesModal();
+});
+communitiesModalListEl.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-community-id]");
+  if (!button) return;
+  state.activeCircleId = button.dataset.communityId;
+  state.currentFeed = "circle";
+  closeCommunitiesModal();
+  updateTabUI();
+  renderCircles();
+  void loadThreads();
+});
+createCommunityFormEl.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!requireSignedIn()) return;
+
+  const nameInput = document.getElementById("community-name");
+  const descriptionInput = document.getElementById("community-description");
+  const message = document.getElementById("community-create-message");
+  const submitButton = document.getElementById("btn-create-community");
+  message.textContent = "";
+  submitButton.disabled = true;
+  try {
+    const created = await apiRequest("/api/circles", {
+      method: "POST",
+      body: JSON.stringify({
+        name: nameInput.value.trim(),
+        description: descriptionInput.value.trim(),
+      }),
+    });
+    state.activeCircleId = created.id;
+    state.currentFeed = "circle";
+    nameInput.value = "";
+    descriptionInput.value = "";
+    closeCommunitiesModal();
+    updateTabUI();
+    await loadCircles();
+    renderCircles();
+    await loadThreads();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+feedContainerEl.addEventListener("click", (event) => {
+  if (event.target.closest("[data-create-community]")) openCommunitiesModal();
 });
 
 storiesListEl.addEventListener("click", (event) => {
@@ -3553,32 +3640,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 // Crear nuevo Círculo en el backend
-document.getElementById("btn-new-circle").onclick = async () => {
-  if (!requireSignedIn()) return;
-  const name = prompt("Nombre del nuevo Círculo comunitario:");
-  if (!name || !name.trim()) return;
-  const description = prompt("Descripción breve del círculo:") || "Espacio comunitario";
-
-  try {
-    const created = await apiRequest("/api/circles", {
-      method: "POST",
-      body: JSON.stringify({
-        name: name.trim(),
-        description: description.trim(),
-      }),
-    });
-
-    state.activeCircleId = created.id;
-    state.currentFeed = "circle";
-    updateTabUI();
-    await loadCircles();
-    renderCircles();
-    await loadThreads();
-  } catch (err) {
-    alert(`Error al crear el círculo: ${err.message}`);
-  }
-};
-
 // Modal para continuar / evolucionar un hilo
 function openReplyModal(thread) {
   state.replyingThreadId = thread.id;

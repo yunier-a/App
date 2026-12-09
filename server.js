@@ -603,130 +603,35 @@ function getMediaUploadErrorMessage(error) {
   return error.message || "No se pudieron guardar los archivos.";
 }
 
-// Estado inicial en memoria (fácil de reemplazar luego por PostgreSQL/MongoDB)
 let state = {
-  profiles: [
-    { author: "Yunier M.", bio: "Comparte aprendizajes sobre producción de audio y video." },
-    { author: "Carlos R.", bio: "Aporta ideas visuales y consejos prácticos a la comunidad." },
-    { author: "Elena Dev", bio: "Conversaciones sobre desarrollo de software y herramientas digitales." },
-    { author: "Homero Live", bio: "Sketches, humor y momentos detrás de cámara." },
-    { author: "Tú", bio: "" },
-  ],
-  stories: [
-    {
-      id: "s1",
-      author: "Yunier M.",
-      authorUserId: null,
-      authorAvatarUrl: "",
-      body: "Preparando nuevas ideas para compartir con la comunidad.",
-      mediaItems: [],
-      createdAt: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-      seenBy: [],
-    },
-    {
-      id: "s2",
-      author: "Carlos R.",
-      authorUserId: null,
-      authorAvatarUrl: "",
-      body: "Un vistazo rápido a lo que estoy creando hoy.",
-      mediaItems: [],
-      createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 21 * 60 * 60 * 1000).toISOString(),
-      seenBy: [],
-    },
-    {
-      id: "s3",
-      author: "Elena Dev",
-      authorUserId: null,
-      authorAvatarUrl: "",
-      body: "Pequeños avances, grandes posibilidades. ✨",
-      mediaItems: [],
-      createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString(),
-      seenBy: [],
-    },
-    {
-      id: "s4",
-      author: "Homero Live",
-      authorUserId: null,
-      authorAvatarUrl: "",
-      body: "¿Listos para el próximo directo?",
-      mediaItems: [],
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      seenBy: [],
-    },
-  ],
-  circles: [
-    {
-      id: "c1",
-      name: "Creadores & Producción",
-      description: "Comunidad de video, audio, podcasts y crecimiento digital",
-    },
-    {
-      id: "c2",
-      name: "Tech & Apps",
-      description: "Desarrollo web, bots, IA y arquitectura de software",
-    },
-    {
-      id: "c3",
-      name: "Comedia & Cultura",
-      description: "Sketches, historias cotidianas y directos en vivo",
-    },
-  ],
-  threads: [
-    {
-      id: "t1",
-      circleId: "c1",
-      author: "Yunier M.",
-      title: "Cómo lograr audio limpio en un estudio cerrado sin gastar de más",
-      format: "clip",
-      body: "Clip rápido de 35s mostrando por qué aislar la interfaz de audio de la mesa elimina los golpes mecánicos.",
-      mediaLabel: "⚡ Clip Vertical (0:35) • 1080x1920",
-      createdAt: new Date().toISOString(),
-      reactions: { insight: 14, bookmark: 9 },
-      posts: [
-        {
-          id: "p1",
-          author: "Carlos R.",
-          format: "gallery",
-          body: "Subo 3 fotos de cómo monté los brazos articulados en mi escritorio siguiendo ese consejo.",
-        },
-        {
-          id: "p2",
-          author: "Yunier M.",
-          format: "long_video",
-          body: "🎬 Video completo (18:40): Configuración paso a paso de micrófonos dinámicos, ganancia y escena en OBS.",
-        },
-      ],
-    },
-    {
-      id: "t2",
-      circleId: "c2",
-      author: "Elena Dev",
-      title: "Arquitectura de un feed adaptable sin pestañas desconectadas",
-      format: "gallery",
-      body: "Secuencia visual con el diagrama de entidades: Círculo -> Hilo Vivo -> Publicación Multi-Formato.",
-      mediaLabel: "🖼️ Galería Visual (4 diapositivas)",
-      createdAt: new Date().toISOString(),
-      reactions: { insight: 22, bookmark: 17 },
-      posts: [],
-    },
-    {
-      id: "t3",
-      circleId: "c3",
-      author: "Homero Live",
-      title: "Cuando intentas grabar un sketch serio y pasa de todo detrás de cámara",
-      format: "clip",
-      body: "Toma falsa #4 del directo de anoche. ¿Quieren la versión extendida con comentarios?",
-      mediaLabel: "⚡ Clip Vertical (0:28) • Tendencia en Explorar",
-      createdAt: new Date().toISOString(),
-      reactions: { insight: 41, bookmark: 12 },
-      posts: [],
-    },
-  ],
+  profiles: [],
+  stories: [],
+  circles: [],
+  threads: [],
 };
+
+function removeStarterContent(savedState) {
+  const starterCircleIds = new Set(["c1", "c2", "c3"]);
+  const starterThreadIds = new Set(["t1", "t2", "t3"]);
+  const starterStoryIds = new Set(["s1", "s2", "s3", "s4"]);
+  const starterProfileNames = new Set(["Yunier M.", "Carlos R.", "Elena Dev", "Homero Live", "Tú"]);
+  const profiles = Array.isArray(savedState.profiles) ? savedState.profiles : [];
+  const stories = Array.isArray(savedState.stories) ? savedState.stories : [];
+  const circles = Array.isArray(savedState.circles) ? savedState.circles : [];
+  const threads = Array.isArray(savedState.threads) ? savedState.threads : [];
+
+  savedState.profiles = profiles.filter((profile) => !starterProfileNames.has(profile.author));
+  savedState.stories = stories.filter((story) => !starterStoryIds.has(story.id));
+  savedState.circles = circles.filter((circle) => !starterCircleIds.has(circle.id));
+  savedState.threads = threads.filter((thread) =>
+    !starterThreadIds.has(thread.id) && !starterCircleIds.has(thread.circleId)
+  );
+
+  return savedState.profiles.length !== profiles.length ||
+    savedState.stories.length !== stories.length ||
+    savedState.circles.length !== circles.length ||
+    savedState.threads.length !== threads.length;
+}
 
 // Ruta de verificación para Render
 app.get("/health", (_req, res) => {
@@ -3875,6 +3780,7 @@ app.use(
 async function startServer() {
   try {
     state = await initializeDatabase(state);
+    if (removeStarterContent(state)) await persistState(state);
   } catch (error) {
     console.error("No se pudo inicializar PostgreSQL:", error);
     if (pool) await pool.end();
