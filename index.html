@@ -257,10 +257,10 @@
 
         <div class="attachment-row">
           <label class="upload-button">
-            <input id="thread-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+            <input id="thread-files" class="upload-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime" />
             <span aria-hidden="true">＋</span> Adjuntar fotos o video
           </label>
-          <p id="thread-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+          <p id="thread-files-help" class="upload-help">JPG, PNG, WEBP, GIF, AVIF, MP4, WEBM o MOV · hasta 50 MB</p>
         </div>
         <div id="thread-file-selection" class="media-selection" aria-live="polite" hidden></div>
 
@@ -337,10 +337,10 @@
 
       <div class="attachment-row">
         <label class="upload-button">
-          <input id="reply-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+          <input id="reply-files" class="upload-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime" />
           <span aria-hidden="true">＋</span> Adjuntar fotos o video
         </label>
-        <p id="reply-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+        <p id="reply-files-help" class="upload-help">JPG, PNG, WEBP, GIF, AVIF, MP4, WEBM o MOV · hasta 50 MB</p>
       </div>
       <div id="reply-file-selection" class="media-selection" aria-live="polite" hidden></div>
 
@@ -358,14 +358,21 @@
       </header>
       <div class="messages-layout">
         <aside class="conversation-sidebar">
-          <div class="conversation-sidebar-heading"><strong>Tus conversaciones</strong><span id="conversation-count">0</span></div>
+          <div class="conversation-sidebar-heading">
+            <div><strong>Tus conversaciones</strong><span>Mensajes privados de Nexa</span></div>
+            <span id="conversation-count">0</span>
+          </div>
           <div id="conversation-list" class="conversation-list">
             <p class="social-empty">Inicia una conversación desde el perfil de alguien.</p>
           </div>
         </aside>
         <section class="conversation-panel" aria-label="Conversación seleccionada">
           <div id="conversation-heading" class="conversation-heading">
-            <strong>Elige una conversación</strong>
+            <button id="btn-conversation-back" class="conversation-back-button" type="button" aria-label="Volver a tus conversaciones">‹</button>
+            <div id="conversation-heading-content" class="conversation-heading-content">
+              <span class="conversation-empty-avatar" aria-hidden="true">✦</span>
+              <div><strong>Elige una conversación</strong><small>Tus mensajes aparecerán aquí.</small></div>
+            </div>
           </div>
           <div id="messages-list" class="messages-list">
             <p class="social-empty">Tus mensajes aparecerán aquí.</p>
@@ -373,7 +380,9 @@
           <form id="message-form" class="message-form" hidden>
             <label class="visually-hidden" for="message-body">Escribe un mensaje</label>
             <textarea id="message-body" maxlength="2000" rows="2" placeholder="Escribe un mensaje..." required></textarea>
-            <button class="btn-primary" type="submit">Enviar</button>
+            <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje">
+              <span aria-hidden="true">➤</span>
+            </button>
           </form>
         </section>
       </div>

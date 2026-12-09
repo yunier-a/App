@@ -4,10 +4,7 @@ const API_BASE_URL =
   window.API_BASE_URL ||
   (window.location.hostname === "app-assets.androidplatform.net" || window.location.protocol === "file:"
     ? DEFAULT_API_BASE_URL
-    : (window.location.protocol === "http:" || window.location.protocol === "https:") &&
-      window.location.hostname !== "localhost" &&
-      window.location.hostname !== "127.0.0.1" &&
-      window.location.hostname !== "10.0.2.2"
+    : (window.location.protocol === "http:" || window.location.protocol === "https:")
       ? ""
       : DEFAULT_API_BASE_URL);
 window.API_BASE_URL = API_BASE_URL;
