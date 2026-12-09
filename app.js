@@ -98,6 +98,7 @@ const storyViewerTimeEl = document.getElementById("story-viewer-time");
 const replyModalEl = document.getElementById("reply-modal");
 const profileModalEl = document.getElementById("profile-modal");
 const profileContentEl = document.getElementById("profile-content");
+const settingsModalEl = document.getElementById("settings-modal");
 const creatorDashboardModalEl = document.getElementById("creator-dashboard-modal");
 const authModalEl = document.getElementById("auth-modal");
 const authFormEl = document.getElementById("auth-form");
@@ -324,7 +325,7 @@ function openAuthModal(mode = "login") {
   document.getElementById("auth-switch").textContent =
     mode === "register" ? "Ya tengo cuenta" : "Crear cuenta nueva";
   document.getElementById("auth-modal-title").textContent =
-    mode === "register" ? "Únete a Nexa" : "Qué bueno verte";
+    mode === "register" ? "Únete a Nexus" : "Qué bueno verte";
   document.getElementById("auth-message").textContent = "";
   authModalEl.classList.remove("hidden");
 }
@@ -1000,7 +1001,7 @@ function renderProfile(profile) {
         : "";
       const mediaHTML = renderMediaItems(item.mediaItems || [], item.threadId, item.postId);
       return `
-        <article class="profile-activity-card">
+        <article class="profile-activity-card" data-profile-kind="${escapeHTML(item.kind)}" data-profile-format="${escapeHTML(item.format)}">
           <div class="profile-activity-meta">
             <span>${item.kind === "thread" ? "Inició un hilo" : "Aportó a un hilo"}</span>
             <span>${escapeHTML(date)}</span>
@@ -1030,7 +1031,7 @@ function renderProfile(profile) {
           <p>${creatorModeEnabled
             ? "Tienes acceso a estadísticas para seguir tu crecimiento. Puedes volver al perfil normal cuando quieras."
             : "Comparte fotos, videos, conversa y haz directos. Activa el modo creador si quieres consultar estadísticas y enfocarte en crecer."}
-            La monetización no está activa; si se ofrece en el futuro, dependerá de requisitos que Nexa publique.</p>
+            La monetización no está activa; si se ofrece en el futuro, dependerá de requisitos que Nexus publique.</p>
         </div>
         <button id="btn-toggle-creator-mode" class="btn-outline" type="button">
           ${creatorModeEnabled ? "Volver al perfil normal" : "Activar modo creador"}
@@ -1087,15 +1088,16 @@ function renderProfile(profile) {
     ${actionHTML}
 
     <section class="profile-stats" aria-label="Actividad del perfil">
-      <div><strong>${profile.threadCount}</strong><span>Hilos iniciados</span></div>
-      <div><strong>${profile.replyCount}</strong><span>Aportes a hilos</span></div>
-      <div><strong>${profile.circles.length}</strong><span>Círculos</span></div>
-      ${profile.followerCount !== undefined
-        ? `<div><strong>${profile.followerCount}</strong><span>Seguidores</span></div>
-           <div><strong>${profile.followingCount}</strong><span>Siguiendo</span></div>
-           <div><strong>${profile.friendCount || 0}</strong><span>Amigos</span></div>`
-        : ""}
+      <div><strong>${profile.threadCount}</strong><span>Publicaciones</span></div>
+      <div><strong>${profile.followerCount ?? 0}</strong><span>Seguidores</span></div>
+      <div><strong>${profile.followingCount ?? 0}</strong><span>Siguiendo</span></div>
     </section>
+
+    <nav class="profile-tabs" role="tablist" aria-label="Contenido del perfil">
+      <button type="button" class="is-active" data-profile-tab="posts" role="tab" aria-selected="true">Publicaciones</button>
+      <button type="button" data-profile-tab="videos" role="tab" aria-selected="false">Videos</button>
+      <button type="button" data-profile-tab="communities" role="tab" aria-selected="false">Comunidades</button>
+    </nav>
 
     <div class="profile-info-grid">
       <section class="profile-info-card">
@@ -1114,8 +1116,42 @@ function renderProfile(profile) {
         <span>${profile.activity.length} aportes</span>
       </div>
       <div class="profile-activity-list">${activityHTML}</div>
+      <p class="profile-empty profile-filter-empty" hidden></p>
     </section>
   `;
+  document.getElementById("profile-modal-heading").textContent = profile.author;
+
+  profileContentEl.querySelectorAll("[data-profile-tab]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const selectedTab = button.dataset.profileTab;
+      profileContentEl.querySelectorAll("[data-profile-tab]").forEach((tab) => {
+        const selected = tab === button;
+        tab.classList.toggle("is-active", selected);
+        tab.setAttribute("aria-selected", String(selected));
+      });
+
+      const infoGrid = profileContentEl.querySelector(".profile-info-grid");
+      const activitySection = profileContentEl.querySelector(".profile-activity");
+      const isCommunitiesTab = selectedTab === "communities";
+      infoGrid.hidden = !isCommunitiesTab;
+      activitySection.hidden = isCommunitiesTab;
+      const emptyState = activitySection.querySelector(".profile-filter-empty");
+      let visibleCount = 0;
+      activitySection.querySelectorAll(".profile-activity-card").forEach((card) => {
+        const matches = selectedTab === "posts"
+          ? card.dataset.profileKind === "thread"
+          : card.dataset.profileKind === "thread" &&
+            ["clip", "long_video"].includes(card.dataset.profileFormat);
+        card.hidden = !matches;
+        if (matches) visibleCount += 1;
+      });
+      emptyState.hidden = visibleCount > 0 || profile.activity.length === 0;
+      emptyState.textContent = selectedTab === "videos"
+        ? "Todavía no hay videos publicados."
+        : "Todavía no hay publicaciones.";
+    });
+  });
+  profileContentEl.querySelector('[data-profile-tab="posts"]').click();
 
   const editButton = document.getElementById("btn-edit-profile");
   if (editButton) editButton.onclick = () => openProfileEditor(profile);
@@ -1349,19 +1385,42 @@ function renderCreatorDashboard(summary) {
       </article>
     `).join("")
     : '<p class="social-empty">Cuando publiques hilos, aquí verás cuáles generan más conversación.</p>';
+  const audienceCard = `
+    <article class="creator-metric-card">
+      <span>Seguidores</span>
+      <strong>${new Intl.NumberFormat("es").format(totals.followers)}</strong>
+      <small>+${new Intl.NumberFormat("es").format(recent.newFollowers)} en ${summary.periodDays} días</small>
+    </article>
+  `;
 
   content.innerHTML = `
-    <section class="creator-metric-grid" aria-label="Resumen de actividad">
-      ${metricCards}
+    <section class="creator-dashboard-panel" data-creator-panel="overview">
+      <section class="creator-metric-grid" aria-label="Resumen de actividad">
+        ${metricCards}
+      </section>
+      <section class="creator-top-section">
+        <div class="creator-section-heading">
+          <div><p class="social-kicker">LO QUE CONECTA</p><h3>Hilos con más interacciones</h3></div>
+          <span>Top ${summary.topThreads.length}</span>
+        </div>
+        <div class="creator-top-list">${topThreads}</div>
+      </section>
+      <p class="creator-metrics-note">Las métricas reflejan la actividad real de tu cuenta. Nexus todavía no ofrece pagos ni declara elegibilidad para monetización.</p>
     </section>
-    <section class="creator-top-section">
-      <div class="creator-section-heading">
-        <div><p class="social-kicker">LO QUE CONECTA</p><h3>Hilos con más interacciones</h3></div>
-        <span>Top ${summary.topThreads.length}</span>
-      </div>
-      <div class="creator-top-list">${topThreads}</div>
+    <section class="creator-dashboard-panel" data-creator-panel="earnings" hidden>
+      <article class="creator-unavailable-panel">
+        <span class="creator-unavailable-icon" aria-hidden="true">✧</span>
+        <h3>Monetización no disponible</h3>
+        <p>Nexus aún no procesa pagos, propinas ni acuerdos comerciales. No mostramos ingresos estimados ni cifras simuladas.</p>
+      </article>
     </section>
-    <p class="creator-metrics-note"><strong>Monetización: requisitos pendientes de definición.</strong> Una reproducción válida requiere que una cuenta autenticada vea el video mientras se reproduce durante la mitad o 10 segundos (lo que ocurra primero); no se cuenta al propio creador y se limita a una por cuenta y video cada 30 días. Países, edad y umbrales aún no están definidos. Estas métricas son informativas: Nexa todavía no ofrece pagos ni declara elegibilidad.</p>
+    <section class="creator-dashboard-panel" data-creator-panel="audience" hidden>
+      <section class="creator-audience-summary">
+        <p class="social-kicker">AUDIENCIA</p>
+        ${audienceCard}
+        <p>La cifra corresponde a seguidores registrados; Nexus no inventa reproducciones ni tendencias temporales.</p>
+      </section>
+    </section>
   `;
 }
 
@@ -1384,6 +1443,7 @@ async function openCreatorDashboard() {
   if (!requireSocialAccount() || !state.currentUser?.creatorModeEnabled) return;
   profileModalEl.classList.add("hidden");
   creatorDashboardModalEl.classList.remove("hidden");
+  document.querySelector('.creator-dashboard-tabs [data-creator-view="overview"]').click();
   await loadCreatorDashboard();
 }
 
@@ -1647,7 +1707,7 @@ async function registerPushSubscription() {
       method: "POST",
       body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
-    status.textContent = "Los avisos de Nexa están activos en este dispositivo.";
+    status.textContent = "Los avisos de Nexus están activos en este dispositivo.";
     return true;
   } catch (error) {
     status.textContent = error.message;
@@ -1674,7 +1734,7 @@ async function refreshPushNotificationControls() {
     const registration = await navigator.serviceWorker.getRegistration();
     const subscription = registration ? await registration.pushManager.getSubscription() : null;
     if (subscription && Notification.permission === "granted") {
-      status.textContent = "Los avisos de Nexa están activos en este dispositivo.";
+      status.textContent = "Los avisos de Nexus están activos en este dispositivo.";
       return;
     }
     if (Notification.permission === "granted") {
@@ -1733,6 +1793,8 @@ let isCurrentlyTyping = false;
 let privateCallRoom = null;
 let privateCallId = null;
 let privateCallStatusTimer = null;
+let privateCallClockTimer = null;
+let privateCallStartedAt = 0;
 let privateCallIncomingTimer = null;
 let incomingCallIds = new Set();
 let privateCallMicEnabled = true;
@@ -2173,7 +2235,7 @@ async function loadMessages(conversationId) {
       return `
         <article id="message-${escapeHTML(message.id)}" class="message-bubble ${message.isMine ? "mine" : ""}" data-message-id="${escapeHTML(message.id)}" data-is-pinned="${Boolean(message.pinned)}" tabindex="0" aria-label="Mensaje de ${escapeHTML(senderName)}. Selecciona para abrir sus acciones.">
           ${message.body ? `<p>${linkifyChatText(message.body)}</p>` : ""}
-          ${message.sharedContact ? `<div class="shared-contact-card"><span aria-hidden="true">♙</span><button class="shared-contact-link" type="button" data-shared-contact="${escapeHTML(message.sharedContact.displayName)}">${escapeHTML(message.sharedContact.displayName)}</button><small>Contacto de Nexa</small></div>` : ""}
+          ${message.sharedContact ? `<div class="shared-contact-card"><span aria-hidden="true">♙</span><button class="shared-contact-link" type="button" data-shared-contact="${escapeHTML(message.sharedContact.displayName)}">${escapeHTML(message.sharedContact.displayName)}</button><small>Contacto de Nexus</small></div>` : ""}
           ${renderChatMedia(message.mediaItems)}
           <small>${escapeHTML(senderName)} · ${escapeHTML(time)}${receipt ? ` · ${escapeHTML(receipt)}` : ""}</small>
           ${reactions ? `<div class="message-reactions" aria-label="Reacciones recibidas">${reactions}</div>` : ""}
@@ -2280,7 +2342,7 @@ async function updateConversationSettings(values) {
 }
 
 async function shareContact() {
-  const contactName = window.prompt("Nombre exacto del contacto de Nexa:");
+  const contactName = window.prompt("Nombre exacto del contacto de Nexus:");
   if (!contactName?.trim() || !state.activeConversationId) return;
   try {
     await apiRequest(`/api/conversations/${encodeURIComponent(state.activeConversationId)}/messages`, {
@@ -2354,20 +2416,35 @@ async function connectPrivateCall(call, isVideo) {
   const localVideo = document.getElementById("private-call-local-video");
   const audioContainer = document.getElementById("private-call-audio");
   const callTypeLabel = isVideo ? "Videollamada" : "Llamada de voz";
+  const peerName = state.activeConversation?.isGroup
+    ? state.activeConversation.title || "Llamada grupal"
+    : state.activeConversation?.otherUserName || callTypeLabel;
   privateCallId = call.id;
   privateCallMicEnabled = true;
   privateCallCameraEnabled = Boolean(isVideo);
   isEndingPrivateCall = false;
-  title.textContent = callTypeLabel;
+  title.textContent = peerName;
+  document.getElementById("private-call-peer-name").textContent = peerName;
+  document.getElementById("private-call-avatar").textContent = getProfileInitials(peerName);
   status.textContent = call.status === "ringing" ? "Llamando…" : "Conectando…";
+  modal.classList.toggle("is-audio-call", !isVideo);
   remoteVideo.replaceChildren();
   localVideo.replaceChildren();
   audioContainer.replaceChildren();
   localVideo.hidden = !isVideo;
   remoteVideo.hidden = !isVideo;
   document.getElementById("btn-private-call-camera").hidden = !isVideo;
-  document.getElementById("btn-private-call-mute").textContent = "Silenciar micrófono";
-  document.getElementById("btn-private-call-camera").textContent = "Apagar cámara";
+  document.querySelector("#btn-private-call-mute small").textContent = "Silenciar";
+  document.querySelector("#btn-private-call-camera small").textContent = "Video";
+  privateCallStartedAt = Date.now();
+  const duration = document.getElementById("private-call-duration");
+  const updateDuration = () => {
+    const elapsed = Math.floor((Date.now() - privateCallStartedAt) / 1000);
+    duration.textContent = `${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+  };
+  updateDuration();
+  window.clearInterval(privateCallClockTimer);
+  privateCallClockTimer = window.setInterval(updateDuration, 1000);
   modal.classList.remove("hidden");
 
   try {
@@ -2430,6 +2507,8 @@ async function finishPrivateCall(notifyServer = true) {
   if (isEndingPrivateCall) return;
   isEndingPrivateCall = true;
   window.clearInterval(privateCallStatusTimer);
+  window.clearInterval(privateCallClockTimer);
+  privateCallStartedAt = 0;
   const callId = privateCallId;
   privateCallId = null;
   if (notifyServer && callId) {
@@ -2447,6 +2526,7 @@ async function finishPrivateCall(notifyServer = true) {
   document.getElementById("private-call-local-video").replaceChildren();
   document.getElementById("private-call-audio").replaceChildren();
   document.getElementById("private-call-modal").classList.add("hidden");
+  document.getElementById("private-call-modal").classList.remove("is-audio-call");
   isEndingPrivateCall = false;
 }
 
@@ -2555,68 +2635,98 @@ async function loadNotifications(render = true) {
 
   const list = document.getElementById("notifications-list");
   list.replaceChildren();
-  if (result.items.length === 0) {
-    list.innerHTML = '<p class="social-empty">Todavía no tienes notificaciones.</p>';
+  const activeFilter = document.querySelector(".notification-filter.is-active")?.dataset.notificationFilter || "all";
+  const visibleItems = activeFilter === "follows"
+    ? result.items.filter((notification) => notification.kind === "follow")
+    : result.items;
+  if (visibleItems.length === 0) {
+    list.innerHTML = activeFilter === "follows"
+      ? '<p class="social-empty">Todavía no tienes notificaciones de seguidores.</p>'
+      : '<p class="social-empty">Todavía no tienes notificaciones.</p>';
     return;
   }
 
-  result.items.forEach((notification) => {
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = `notification-item ${notification.readAt ? "" : "unread"}`;
-    const messages = {
-      follow: "empezó a seguirte",
-      message: "te envió un mensaje",
-      reply: "respondió a uno de tus hilos",
-      like: "indicó que le gusta tu hilo",
-      friend_request: "te envió una solicitud de amistad",
-      friend_accepted: "aceptó tu solicitud de amistad",
-    };
-    const notificationMessage = notification.kind === "live"
-      ? ` está en vivo: <strong>${escapeHTML(notification.payload?.title || "un directo")}</strong>`
-      : ` ${escapeHTML(messages[notification.kind] || "interactuó contigo")}`;
-    item.innerHTML = `
-      <span class="notification-mark">${notification.kind === "message" ? "✉" : notification.kind === "live" ? "●" : "✳"}</span>
-      <span><strong>${escapeHTML(notification.actorName)}</strong>${notificationMessage}
-        <small>${escapeHTML(new Date(notification.createdAt).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }))}</small>
-      </span>
-    `;
-    item.onclick = async () => {
-      try {
-        await apiRequest("/api/notifications/read", {
-          method: "PATCH",
-          body: JSON.stringify({ notificationId: notification.id }),
-        });
-        await loadNotifications(false);
-      } catch (error) {
-        console.error("No se pudo marcar la notificación como leída:", error);
-      }
-      if (notification.kind === "message" && notification.payload?.conversationId) {
-        notificationsModalEl.classList.add("hidden");
-        await openMessages("", notification.payload.conversationId);
-      } else if (notification.kind === "friend_request" || notification.kind === "friend_accepted") {
-        notificationsModalEl.classList.add("hidden");
-        await openProfile(notification.actorName);
-      } else if ((notification.kind === "reply" || notification.kind === "like") &&
-          notification.payload?.threadId) {
-        notificationsModalEl.classList.add("hidden");
-        state.currentFeed = "explore";
-        state.searchQuery = "";
-        state.formatFilter = "all";
-        document.getElementById("feed-search").value = "";
-        document.getElementById("feed-format-filter").value = "all";
-        updateTabUI();
-        await loadThreads();
-        const thread = document.getElementById(`thread-${notification.payload.threadId}`);
-        if (thread) thread.scrollIntoView({ behavior: "smooth", block: "center" });
-      } else if (notification.kind === "live" && notification.payload?.streamId) {
-        notificationsModalEl.classList.add("hidden");
-        window.dispatchEvent(new CustomEvent("hilo:open-live-stream", {
-          detail: { streamId: notification.payload.streamId },
-        }));
-      }
-    };
-    list.appendChild(item);
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const weekStart = new Date(todayStart);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+  const groups = [
+    { label: "Hoy", items: [] },
+    { label: "Esta semana", items: [] },
+    { label: "Anteriores", items: [] },
+  ];
+  visibleItems.forEach((notification) => {
+    const createdAt = Date.parse(notification.createdAt);
+    const groupIndex = createdAt >= todayStart.getTime()
+      ? 0
+      : createdAt >= weekStart.getTime() ? 1 : 2;
+    groups[groupIndex].items.push(notification);
+  });
+
+  groups.forEach((group) => {
+    if (group.items.length === 0) return;
+    const heading = document.createElement("h3");
+    heading.className = "notification-period-heading";
+    heading.textContent = group.label;
+    list.appendChild(heading);
+    group.items.forEach((notification) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `notification-item ${notification.readAt ? "" : "unread"}`;
+      const messages = {
+        follow: "empezó a seguirte",
+        message: "te envió un mensaje",
+        reply: "respondió a uno de tus hilos",
+        like: "indicó que le gusta tu hilo",
+        friend_request: "te envió una solicitud de amistad",
+        friend_accepted: "aceptó tu solicitud de amistad",
+      };
+      const notificationMessage = notification.kind === "live"
+        ? ` está en vivo: <strong>${escapeHTML(notification.payload?.title || "un directo")}</strong>`
+        : ` ${escapeHTML(messages[notification.kind] || "interactuó contigo")}`;
+      item.innerHTML = `
+        <span class="notification-mark">${notification.kind === "message" ? "✉" : notification.kind === "live" ? "●" : "✳"}</span>
+        <span><strong>${escapeHTML(notification.actorName)}</strong>${notificationMessage}
+          <small>${escapeHTML(new Date(notification.createdAt).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }))}</small>
+        </span>
+      `;
+      item.onclick = async () => {
+        try {
+          await apiRequest("/api/notifications/read", {
+            method: "PATCH",
+            body: JSON.stringify({ notificationId: notification.id }),
+          });
+          await loadNotifications(false);
+        } catch (error) {
+          console.error("No se pudo marcar la notificación como leída:", error);
+        }
+        if (notification.kind === "message" && notification.payload?.conversationId) {
+          notificationsModalEl.classList.add("hidden");
+          await openMessages("", notification.payload.conversationId);
+        } else if (notification.kind === "friend_request" || notification.kind === "friend_accepted") {
+          notificationsModalEl.classList.add("hidden");
+          await openProfile(notification.actorName);
+        } else if ((notification.kind === "reply" || notification.kind === "like") &&
+            notification.payload?.threadId) {
+          notificationsModalEl.classList.add("hidden");
+          state.currentFeed = "explore";
+          state.searchQuery = "";
+          state.formatFilter = "all";
+          document.getElementById("feed-search").value = "";
+          document.getElementById("feed-format-filter").value = "all";
+          updateTabUI();
+          await loadThreads();
+          const thread = document.getElementById(`thread-${notification.payload.threadId}`);
+          if (thread) thread.scrollIntoView({ behavior: "smooth", block: "center" });
+        } else if (notification.kind === "live" && notification.payload?.streamId) {
+          notificationsModalEl.classList.add("hidden");
+          window.dispatchEvent(new CustomEvent("hilo:open-live-stream", {
+            detail: { streamId: notification.payload.streamId },
+          }));
+        }
+      };
+      list.appendChild(item);
+    });
   });
 }
 
@@ -2798,10 +2908,46 @@ async function shareThread(thread) {
 }
 
 document.getElementById("btn-close-profile").onclick = closeProfile;
+function openSettings() {
+  profileModalEl.classList.add("hidden");
+  settingsModalEl.classList.remove("hidden");
+  document.getElementById("settings-theme-select").focus();
+}
+
+function closeSettings() {
+  settingsModalEl.classList.add("hidden");
+}
+
+document.getElementById("btn-profile-settings").onclick = openSettings;
+document.getElementById("btn-close-settings").onclick = closeSettings;
+document.getElementById("btn-settings-profile").onclick = () => {
+  closeSettings();
+  if (state.currentUser) void openProfile(state.currentUser.displayName);
+  else void openProfile("Tú");
+};
+document.getElementById("btn-settings-messages").onclick = () => {
+  closeSettings();
+  void openMessages();
+};
+settingsModalEl.addEventListener("click", (event) => {
+  if (event.target === settingsModalEl) closeSettings();
+});
 document.getElementById("btn-close-creator-dashboard").onclick = () => {
   creatorDashboardModalEl.classList.add("hidden");
 };
 document.getElementById("btn-refresh-creator-dashboard").onclick = loadCreatorDashboard;
+document.querySelectorAll(".creator-dashboard-tabs [data-creator-view]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".creator-dashboard-tabs [data-creator-view]").forEach((tab) => {
+      const selected = tab === button;
+      tab.classList.toggle("is-active", selected);
+      tab.setAttribute("aria-selected", String(selected));
+    });
+    document.querySelectorAll("[data-creator-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.creatorPanel !== button.dataset.creatorView;
+    });
+  });
+});
 document.getElementById("btn-my-profile").onclick = () => {
   if (state.currentUser) openProfile(state.currentUser.displayName);
   else if (state.authEnabled) openAuthModal("login");
@@ -3018,6 +3164,19 @@ document.getElementById("message-permission-select").onchange = async (event) =>
   };
 });
 document.getElementById("btn-notifications").onclick = openNotifications;
+document.querySelectorAll(".notification-filter:not(:disabled)").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".notification-filter").forEach((filter) => {
+      const selected = filter === button;
+      filter.classList.toggle("is-active", selected);
+      if (!filter.disabled) filter.setAttribute("aria-pressed", String(selected));
+    });
+    void loadNotifications().catch((error) => {
+      document.getElementById("notifications-list").innerHTML =
+        `<p class="social-error">${escapeHTML(error.message)}</p>`;
+    });
+  });
+});
 document.getElementById("btn-close-notifications").onclick = () => {
   notificationsModalEl.classList.add("hidden");
 };
@@ -3114,7 +3273,8 @@ document.getElementById("btn-private-call-mute").onclick = async (event) => {
   try {
     privateCallMicEnabled = !privateCallMicEnabled;
     await privateCallRoom.localParticipant.setMicrophoneEnabled(privateCallMicEnabled);
-    event.currentTarget.textContent = privateCallMicEnabled ? "Silenciar micrófono" : "Activar micrófono";
+    event.currentTarget.querySelector("small").textContent =
+      privateCallMicEnabled ? "Silenciar" : "Activar micrófono";
   } catch (error) {
     alert(`No se pudo cambiar el micrófono: ${error.message}`);
   }
@@ -3124,7 +3284,8 @@ document.getElementById("btn-private-call-camera").onclick = async (event) => {
   try {
     privateCallCameraEnabled = !privateCallCameraEnabled;
     await privateCallRoom.localParticipant.setCameraEnabled(privateCallCameraEnabled);
-    event.currentTarget.textContent = privateCallCameraEnabled ? "Apagar cámara" : "Activar cámara";
+    event.currentTarget.querySelector("small").textContent =
+      privateCallCameraEnabled ? "Apagar video" : "Activar video";
     const publication = Array.from(privateCallRoom.localParticipant.videoTrackPublications.values())[0];
     if (publication?.track) {
       if (privateCallCameraEnabled) publication.track.attach(document.getElementById("private-call-local-video"));
@@ -3369,6 +3530,25 @@ document.querySelectorAll(".format-chip").forEach((chip) => {
       renderFileSelection(threadFilesInput, document.getElementById("thread-file-selection"));
     }
   };
+});
+
+document.querySelectorAll("[data-composer-mode]").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll("[data-composer-mode]").forEach((tab) => {
+      tab.classList.toggle("is-active", tab === button);
+    });
+    const mode = button.dataset.composerMode;
+    if (mode === "story") {
+      closeCreatePostModal();
+      openStoryCreateModal(button);
+      if (!storyCreateModalEl.classList.contains("hidden")) setDockActive("create");
+    } else if (mode === "live") {
+      closeCreatePostModal();
+      document.getElementById("btn-live").click();
+    } else if (mode === "reel") {
+      document.querySelector('.format-chip[data-format="clip"]').click();
+    }
+  });
 });
 
 // Selector de pestañas Mi Círculo / Explorar
@@ -3630,6 +3810,8 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === "/" && !isEditing) {
     event.preventDefault();
     feedSearchEl.focus();
+  } else if (event.key === "Escape" && !settingsModalEl.classList.contains("hidden")) {
+    closeSettings();
   } else if (event.key === "Escape" && !profileModalEl.classList.contains("hidden")) {
     closeProfile();
   } else if (event.key === "Escape" && document.activeElement === feedSearchEl) {
