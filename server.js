@@ -427,6 +427,10 @@ async function sendPushNotification(userId, kind, actorName, payload = {}) {
 
   const messages = {
     message: ["Nuevo mensaje en Nexa", `${actorName} te envió un mensaje.`],
+    call: [
+      payload.callType === "video" ? "Videollamada entrante" : "Llamada entrante",
+      `${actorName} te está llamando.`,
+    ],
     reply: ["Nueva respuesta", `${actorName} respondió a uno de tus hilos.`],
     follow: ["Nuevo seguidor", `${actorName} empezó a seguirte.`],
     friend_request: ["Solicitud de amistad", `${actorName} quiere conectar contigo.`],
@@ -455,7 +459,9 @@ async function sendPushNotification(userId, kind, actorName, payload = {}) {
             ? `/?live=${encodeURIComponent(payload.streamId)}`
             : payload.threadId
               ? `/?thread=${encodeURIComponent(payload.threadId)}`
-              : "/",
+              : ["follow", "friend_request", "friend_accepted"].includes(kind)
+                ? `/?profile=${encodeURIComponent(actorName)}`
+                : "/",
         }));
       } catch (error) {
         if (error.statusCode === 404 || error.statusCode === 410) {
@@ -731,7 +737,7 @@ app.get("/api/auth/me", (req, res) => {
   res.json({ enabled: Boolean(pool), user: req.user || null });
 });
 
-app.get("/api/push/vapid-public-key", requireAuth, (_req, res) => {
+app.get("/api/push/vapid-public-key", (_req, res) => {
   if (!pool || !pushNotificationsEnabled) {
     return res.status(503).json({ error: "Las notificaciones push no están configuradas en el servidor." });
   }
@@ -2376,7 +2382,9 @@ app.post("/api/threads/:id/posts", requireAuth, receiveMedia, async (req, res) =
       await persistState(state);
     }
     if (notificationRecipientId) {
-      void sendPushNotification(notificationRecipientId, "reply", req.user.displayName);
+      void sendPushNotification(notificationRecipientId, "reply", req.user.displayName, {
+        threadId: thread.id,
+      });
     }
   } catch (error) {
     if (inTransaction) {
@@ -2999,6 +3007,13 @@ app.post("/api/conversations/:conversationId/calls", requireLiveKit, async (req,
       req.user,
       "publisher"
     );
+    const recipient = members.rows.find((member) => member.id !== req.user.id);
+    if (recipient) {
+      void sendPushNotification(recipient.id, "call", req.user.displayName, {
+        conversationId: req.params.conversationId,
+        callType,
+      });
+    }
     return res.status(201).json({ id, conversationId: req.params.conversationId, callType, status: "ringing", ...token });
   } catch (error) {
     if (error.code === "23505") {

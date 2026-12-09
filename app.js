@@ -54,6 +54,8 @@ const state = {
   authEnabled: false,
   currentUser: null,
   authMode: "login",
+  pushPublicKey: "",
+  pushConfigurationError: "",
   activeConversationId: null,
   activeConversationUpdatedAt: null,
   activeConversation: null,
@@ -74,6 +76,7 @@ const FORMAT_LABELS = {
   gallery: "🖼️ Galería / Historia",
   long_video: "🎬 Video Largo",
 };
+const PUSH_PERMISSION_ATTEMPTED_KEY = "nexa:push-permission-attempted";
 
 // Referencias DOM
 const circlesListEl = document.getElementById("circles-list");
@@ -306,6 +309,7 @@ function updateAccountButton() {
 
 function openAuthModal(mode = "login") {
   state.authMode = mode;
+  if (state.authEnabled && !state.pushPublicKey) void loadPushPublicKey();
   document.getElementById("auth-display-name").hidden = mode !== "register";
   document.getElementById("auth-display-name").required = mode === "register";
   document.getElementById("auth-display-name-label").hidden = mode !== "register";
@@ -1532,70 +1536,71 @@ function urlBase64ToUint8Array(value) {
   return Uint8Array.from(window.atob(base64), (character) => character.charCodeAt(0));
 }
 
-async function refreshPushNotificationControls() {
-  const status = document.getElementById("push-notification-status");
-  const button = document.getElementById("btn-enable-push");
-  status.classList.remove("is-error");
-  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
-      !("PushManager" in window) || !("Notification" in window)) {
-    button.hidden = true;
-    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
-    return;
-  }
-
-  button.hidden = false;
-  if (Notification.permission === "denied") {
-    button.disabled = true;
-    status.textContent = "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador.";
-    return;
-  }
-
-  button.disabled = false;
+async function loadPushPublicKey() {
+  if (state.pushPublicKey) return state.pushPublicKey;
   try {
-    const registration = await navigator.serviceWorker.getRegistration();
-    const subscription = registration ? await registration.pushManager.getSubscription() : null;
-    button.dataset.pushSubscribed = subscription ? "true" : "false";
-    if (subscription) {
-      button.textContent = "Desactivar avisos en este dispositivo";
-      status.textContent = "Los avisos están activos en este dispositivo.";
-      return;
+    const result = await apiRequest("/api/push/vapid-public-key");
+    if (typeof result.publicKey !== "string" || !result.publicKey) {
+      throw new Error("El servidor no devolvió una clave pública VAPID válida.");
     }
-
-    button.textContent = "Activar avisos en este dispositivo";
-    try {
-      await apiRequest("/api/push/vapid-public-key");
-    } catch (error) {
-      button.disabled = true;
-      status.textContent = error.message;
-      status.classList.add("is-error");
-      return;
-    }
-    status.textContent = "Activa los avisos para recibir alertas aunque Nexa esté cerrada.";
+    state.pushPublicKey = result.publicKey;
+    state.pushConfigurationError = "";
+    return state.pushPublicKey;
   } catch (error) {
-    console.error("No se pudo consultar la suscripción push:", error);
-    status.textContent = "No se pudo comprobar el estado de las notificaciones.";
+    state.pushConfigurationError = error.message;
+    return "";
   }
 }
 
-async function enablePushNotifications() {
-  const status = document.getElementById("push-notification-status");
-  const button = document.getElementById("btn-enable-push");
-  button.disabled = true;
-  status.textContent = "";
-  status.classList.remove("is-error");
+function requestPushPermissionFromGesture() {
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    return null;
+  }
+  if (Notification.permission !== "default") {
+    return Promise.resolve(Notification.permission);
+  }
+
   try {
-    if (!window.isSecureContext || !("serviceWorker" in navigator) ||
-        !("PushManager" in window) || !("Notification" in window)) {
-      throw new Error("Las notificaciones requieren un navegador compatible y una conexión HTTPS.");
+    if (localStorage.getItem(PUSH_PERMISSION_ATTEMPTED_KEY) === "true") {
+      return Promise.resolve("default");
     }
+    localStorage.setItem(PUSH_PERMISSION_ATTEMPTED_KEY, "true");
+  } catch (error) {
+    console.warn("No se pudo recordar la solicitud de permiso push:", error);
+  }
 
-    let permission = Notification.permission;
-    if (permission === "default") permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      throw new Error("Permite las notificaciones de Nexa en la configuración del navegador.");
+  try {
+    return Notification.requestPermission().catch((error) => {
+      console.warn("No se pudo solicitar permiso para notificaciones:", error);
+      return "default";
+    });
+  } catch (error) {
+    console.warn("No se pudo solicitar permiso para notificaciones:", error);
+    return Promise.resolve("default");
+  }
+}
+
+async function registerPushSubscription() {
+  const status = document.getElementById("push-notification-status");
+  status.classList.remove("is-error");
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
+    return false;
+  }
+  if (Notification.permission !== "granted") {
+    status.textContent = Notification.permission === "denied"
+      ? "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador."
+      : "El navegador todavía no ha concedido permiso para las notificaciones.";
+    return false;
+  }
+
+  try {
+    const publicKey = state.pushPublicKey || await loadPushPublicKey();
+    if (!publicKey) {
+      throw new Error(state.pushConfigurationError || "Push no está configurado en el servidor.");
     }
-
-    const { publicKey } = await apiRequest("/api/push/vapid-public-key");
     await navigator.serviceWorker.register("/service-worker.js");
     const registration = await navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
@@ -1605,56 +1610,54 @@ async function enablePushNotifications() {
         applicationServerKey: urlBase64ToUint8Array(publicKey),
       });
     }
-
     await apiRequest("/api/push/subscriptions", {
       method: "POST",
       body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
-    button.dataset.pushSubscribed = "true";
-    button.textContent = "Desactivar avisos en este dispositivo";
-    status.textContent = "Avisos activados en este dispositivo.";
+    status.textContent = "Los avisos de Nexa están activos en este dispositivo.";
+    return true;
   } catch (error) {
     status.textContent = error.message;
     status.classList.add("is-error");
-    console.error("No se pudieron activar las notificaciones push:", error);
-  } finally {
-    button.disabled = false;
+    console.error("No se pudo registrar la suscripción push:", error);
+    return false;
   }
 }
 
-async function disablePushNotifications() {
+async function refreshPushNotificationControls() {
   const status = document.getElementById("push-notification-status");
-  const button = document.getElementById("btn-enable-push");
-  button.disabled = true;
   status.classList.remove("is-error");
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
+    return;
+  }
+  if (Notification.permission === "denied") {
+    status.textContent = "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador.";
+    return;
+  }
+
   try {
     const registration = await navigator.serviceWorker.getRegistration();
     const subscription = registration ? await registration.pushManager.getSubscription() : null;
-    if (subscription) {
-      await apiRequest("/api/push/subscriptions", {
-        method: "DELETE",
-        body: JSON.stringify({ endpoint: subscription.endpoint }),
-      });
-      await subscription.unsubscribe();
+    if (subscription && Notification.permission === "granted") {
+      status.textContent = "Los avisos de Nexa están activos en este dispositivo.";
+      return;
     }
-    button.dataset.pushSubscribed = "false";
-    button.textContent = "Activar avisos en este dispositivo";
-    status.textContent = "Avisos desactivados en este dispositivo.";
+    if (Notification.permission === "granted") {
+      await registerPushSubscription();
+      return;
+    }
+    const publicKey = state.pushPublicKey || await loadPushPublicKey();
+    if (!publicKey) {
+      throw new Error(state.pushConfigurationError || "Push no está configurado en el servidor.");
+    }
+    status.textContent = "Al iniciar sesión, el navegador te pedirá permiso una sola vez para activar los avisos en este dispositivo.";
   } catch (error) {
     status.textContent = error.message;
     status.classList.add("is-error");
-    console.error("No se pudieron desactivar las notificaciones push:", error);
-  } finally {
-    button.disabled = false;
+    console.error("No se pudo comprobar la suscripción push:", error);
   }
-}
-
-async function togglePushNotifications() {
-  if (document.getElementById("btn-enable-push").dataset.pushSubscribed === "true") {
-    await disablePushNotifications();
-    return;
-  }
-  await enablePushNotifications();
 }
 
 function showNewMessageNotifications(items) {
@@ -2734,6 +2737,9 @@ authModalEl.addEventListener("click", (event) => {
 });
 authFormEl.onsubmit = async (event) => {
   event.preventDefault();
+  const pushPermissionRequest = state.authEnabled && state.pushPublicKey
+    ? requestPushPermissionFromGesture()
+    : null;
   const messageEl = document.getElementById("auth-message");
   const payload = {
     email: document.getElementById("auth-email").value,
@@ -2751,6 +2757,10 @@ authFormEl.onsubmit = async (event) => {
     });
     state.authEnabled = true;
     state.currentUser = result.user;
+    const pushPermission = pushPermissionRequest
+      ? await pushPermissionRequest
+      : window.Notification?.permission;
+    if (pushPermission === "granted") void registerPushSubscription();
     state.savedThreadIds.clear();
     closeAuthModal();
     updateAccountButton();
@@ -2908,7 +2918,6 @@ document.getElementById("message-permission-select").onchange = async (event) =>
   };
 });
 document.getElementById("btn-notifications").onclick = openNotifications;
-document.getElementById("btn-enable-push").onclick = togglePushNotifications;
 document.getElementById("btn-close-notifications").onclick = () => {
   notificationsModalEl.classList.add("hidden");
 };
@@ -3559,12 +3568,16 @@ document.getElementById("btn-submit-reply").onclick = async () => {
 // Inicialización
 async function init() {
   updateTabUI();
+  void loadPushPublicKey();
   try {
     const account = await apiRequest("/api/auth/me");
     state.authEnabled = account.enabled;
     state.currentUser = account.user;
     updateAccountButton();
     if (state.authEnabled && state.currentUser) {
+      if (window.Notification?.permission === "granted") {
+        void registerPushSubscription();
+      }
       await loadSavedThreads();
       try {
         await loadNotifications(false);
@@ -3581,6 +3594,7 @@ async function init() {
     const sharedThreadId = urlParams.get("thread");
     const liveStreamId = urlParams.get("live");
     const sharedConversationId = urlParams.get("conversation");
+    const sharedProfileName = urlParams.get("profile");
     if (sharedThreadId) {
       state.currentFeed = "explore";
       updateTabUI();
@@ -3602,6 +3616,16 @@ async function init() {
           detail: { streamId: liveStreamId },
         }));
       }, 0);
+    }
+    if (sharedProfileName) {
+      urlParams.delete("profile");
+      const cleanedSearch = urlParams.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${cleanedSearch ? `?${cleanedSearch}` : ""}${window.location.hash}`
+      );
+      await openProfile(sharedProfileName);
     }
     if (sharedConversationId &&
         state.currentUser &&
