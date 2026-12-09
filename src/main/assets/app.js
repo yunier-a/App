@@ -54,9 +54,12 @@ const state = {
   authEnabled: false,
   currentUser: null,
   authMode: "login",
+  pushPublicKey: "",
+  pushConfigurationError: "",
   activeConversationId: null,
   activeConversationUpdatedAt: null,
   activeConversation: null,
+  selectedMessageId: null,
   conversationListFilter: "all",
   messagingPreferences: {
     allowFrom: "everyone",
@@ -74,6 +77,7 @@ const FORMAT_LABELS = {
   gallery: "🖼️ Galería / Historia",
   long_video: "🎬 Video Largo",
 };
+const PUSH_PERMISSION_ATTEMPTED_KEY = "nexa:push-permission-attempted";
 
 // Referencias DOM
 const circlesListEl = document.getElementById("circles-list");
@@ -100,6 +104,9 @@ const authFormEl = document.getElementById("auth-form");
 const messagesModalEl = document.getElementById("messages-modal");
 const messagesDialogEl = document.querySelector(".messages-dialog");
 const conversationHeadingContentEl = document.getElementById("conversation-heading-content");
+const communitiesModalEl = document.getElementById("communities-modal");
+const communitiesModalListEl = document.getElementById("communities-modal-list");
+const createCommunityFormEl = document.getElementById("create-community-form");
 const notificationsModalEl = document.getElementById("notifications-modal");
 const reportModalEl = document.getElementById("report-modal");
 const messageToastRegionEl = document.getElementById("message-toast-region");
@@ -306,6 +313,7 @@ function updateAccountButton() {
 
 function openAuthModal(mode = "login") {
   state.authMode = mode;
+  if (state.authEnabled && !state.pushPublicKey) void loadPushPublicKey();
   document.getElementById("auth-display-name").hidden = mode !== "register";
   document.getElementById("auth-display-name").required = mode === "register";
   document.getElementById("auth-display-name-label").hidden = mode !== "register";
@@ -407,10 +415,6 @@ function renderMediaItems(items, threadId = "", postId = "") {
 async function loadCircles() {
   const circles = await apiRequest("/api/circles");
   state.circles = circles;
-
-  if (!state.activeCircleId && circles.length > 0) {
-    state.activeCircleId = circles[0].id;
-  }
 }
 
 // Cargar hilos según el feed activo ("circle" o "explore")
@@ -636,9 +640,11 @@ function renderCircles() {
   const circleCount = String(state.circles.length).padStart(2, "0");
   document.getElementById("circles-count").textContent = circleCount;
   document.getElementById("stat-circle-count").textContent = circleCount;
+  document.getElementById("circle-empty-state").hidden = state.circles.length > 0;
   state.circles.forEach((circle) => {
     const btn = document.createElement("button");
     btn.className = `circle-item ${circle.id === state.activeCircleId ? "active" : ""}`;
+    btn.type = "button";
     btn.innerHTML = `
       <strong>${escapeHTML(circle.name)}</strong>
       <small>${escapeHTML(circle.description)}</small>
@@ -652,15 +658,34 @@ function renderCircles() {
     };
     circlesListEl.appendChild(btn);
   });
+  communitiesModalListEl.innerHTML = state.circles.length
+    ? state.circles.map((circle) => `
+      <button class="community-picker-option ${circle.id === state.activeCircleId ? "is-active" : ""}" type="button" data-community-id="${escapeHTML(circle.id)}">
+        <span class="community-picker-mark" aria-hidden="true">✦</span>
+        <span><strong>${escapeHTML(circle.name)}</strong><small>${escapeHTML(circle.description)}</small></span>
+      </button>
+    `).join("")
+    : '<p class="community-picker-empty">Todavía no hay comunidades. Crea la primera y dale forma con tus ideas.</p>';
 
   const activeCircle = state.circles.find((c) => c.id === state.activeCircleId);
   activeCircleHeaderEl.textContent =
     state.currentFeed === "circle"
-      ? `Círculo activo: ${activeCircle ? activeCircle.name : ""}`
+      ? activeCircle ? `Comunidad activa: ${activeCircle.name}` : "Para ti"
       : state.currentFeed === "saved"
         ? "Tus publicaciones guardadas"
-        : "Explorando hilos vivos de toda la red";
+        : "Explorando publicaciones de toda la red";
   updateDashboardMetrics();
+}
+
+function openCommunitiesModal() {
+  renderCircles();
+  document.getElementById("community-create-message").textContent = "";
+  communitiesModalEl.classList.remove("hidden");
+  document.getElementById("community-name").focus();
+}
+
+function closeCommunitiesModal() {
+  communitiesModalEl.classList.add("hidden");
 }
 
 function updateDashboardMetrics() {
@@ -683,23 +708,25 @@ function updateDashboardMetrics() {
       : state.currentFeed === "saved"
         ? "guardados por ti"
         : "en toda la red";
-  document.getElementById("rail-circle-name").textContent = activeCircle?.name || "Explora la comunidad";
+  document.getElementById("rail-circle-name").textContent = activeCircle?.name || "Tu comunidad";
   document.getElementById("rail-circle-description").textContent =
-    activeCircle?.description || "Descubre ideas y conversaciones de todos los círculos.";
+    activeCircle?.description || "Las comunidades aparecerán aquí cuando las crees o te unas.";
   document.getElementById("rail-thread-count").textContent = circleThreads.length;
   document.getElementById("rail-reply-count").textContent = replyCount;
   document.getElementById("feed-heading-title").textContent =
     state.currentFeed === "circle"
-      ? "Publicaciones"
+      ? activeCircle?.name || "Para ti"
       : state.currentFeed === "saved"
         ? "Guardados"
-        : "Explorar la comunidad";
+        : "Explorar";
   document.getElementById("feed-summary").textContent =
     state.currentFeed === "circle"
-      ? "Las últimas publicaciones y momentos de tu comunidad."
+        ? activeCircle
+          ? `Publicaciones de ${activeCircle.name}.`
+          : "Ideas y momentos recientes de toda la comunidad."
       : state.currentFeed === "saved"
         ? "Hilos que guardaste para volver a ellos."
-        : "Conversaciones recientes de todos los círculos.";
+          : "Descubre publicaciones y personas nuevas.";
 }
 
 // Renderizar Feed
@@ -731,8 +758,18 @@ function renderFeed() {
   if (!state.threads || state.threads.length === 0) {
     feedContainerEl.innerHTML = `
       <div class="feed-message-card empty-card">
-        <span class="message-icon">✳</span>
-        <div><strong>${state.currentFeed === "saved" ? "Aún no tienes guardados" : "Este hilo empieza contigo"}</strong><p>${state.currentFeed === "saved" ? "Guarda publicaciones interesantes para encontrarlas aquí." : "Aún no hay publicaciones aquí. Comparte una idea para abrir la conversación."}</p></div>
+        <span class="message-icon" aria-hidden="true">✦</span>
+        <div>
+          <strong>${state.currentFeed === "saved" ? "Aún no tienes guardados" : state.circles.length ? "Tu feed empieza aquí" : "La comunidad empieza contigo"}</strong>
+          <p>${state.currentFeed === "saved"
+    ? "Guarda publicaciones interesantes para encontrarlas aquí."
+    : state.circles.length
+      ? "Cuando publiques, tus ideas aparecerán aquí."
+      : "No hay comunidades ni publicaciones de muestra. Crea la primera comunidad para empezar."}</p>
+          ${state.currentFeed !== "saved" && !state.circles.length
+    ? '<button class="empty-state-create" type="button" data-create-community>Crear comunidad</button>'
+    : ""}
+        </div>
       </div>
     `;
     return;
@@ -1532,70 +1569,71 @@ function urlBase64ToUint8Array(value) {
   return Uint8Array.from(window.atob(base64), (character) => character.charCodeAt(0));
 }
 
-async function refreshPushNotificationControls() {
-  const status = document.getElementById("push-notification-status");
-  const button = document.getElementById("btn-enable-push");
-  status.classList.remove("is-error");
-  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
-      !("PushManager" in window) || !("Notification" in window)) {
-    button.hidden = true;
-    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
-    return;
-  }
-
-  button.hidden = false;
-  if (Notification.permission === "denied") {
-    button.disabled = true;
-    status.textContent = "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador.";
-    return;
-  }
-
-  button.disabled = false;
+async function loadPushPublicKey() {
+  if (state.pushPublicKey) return state.pushPublicKey;
   try {
-    const registration = await navigator.serviceWorker.getRegistration();
-    const subscription = registration ? await registration.pushManager.getSubscription() : null;
-    button.dataset.pushSubscribed = subscription ? "true" : "false";
-    if (subscription) {
-      button.textContent = "Desactivar avisos en este dispositivo";
-      status.textContent = "Los avisos están activos en este dispositivo.";
-      return;
+    const result = await apiRequest("/api/push/vapid-public-key");
+    if (typeof result.publicKey !== "string" || !result.publicKey) {
+      throw new Error("El servidor no devolvió una clave pública VAPID válida.");
     }
-
-    button.textContent = "Activar avisos en este dispositivo";
-    try {
-      await apiRequest("/api/push/vapid-public-key");
-    } catch (error) {
-      button.disabled = true;
-      status.textContent = error.message;
-      status.classList.add("is-error");
-      return;
-    }
-    status.textContent = "Activa los avisos para recibir alertas aunque Nexa esté cerrada.";
+    state.pushPublicKey = result.publicKey;
+    state.pushConfigurationError = "";
+    return state.pushPublicKey;
   } catch (error) {
-    console.error("No se pudo consultar la suscripción push:", error);
-    status.textContent = "No se pudo comprobar el estado de las notificaciones.";
+    state.pushConfigurationError = error.message;
+    return "";
   }
 }
 
-async function enablePushNotifications() {
-  const status = document.getElementById("push-notification-status");
-  const button = document.getElementById("btn-enable-push");
-  button.disabled = true;
-  status.textContent = "";
-  status.classList.remove("is-error");
+function requestPushPermissionFromGesture() {
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    return null;
+  }
+  if (Notification.permission !== "default") {
+    return Promise.resolve(Notification.permission);
+  }
+
   try {
-    if (!window.isSecureContext || !("serviceWorker" in navigator) ||
-        !("PushManager" in window) || !("Notification" in window)) {
-      throw new Error("Las notificaciones requieren un navegador compatible y una conexión HTTPS.");
+    if (localStorage.getItem(PUSH_PERMISSION_ATTEMPTED_KEY) === "true") {
+      return Promise.resolve("default");
     }
+    localStorage.setItem(PUSH_PERMISSION_ATTEMPTED_KEY, "true");
+  } catch (error) {
+    console.warn("No se pudo recordar la solicitud de permiso push:", error);
+  }
 
-    let permission = Notification.permission;
-    if (permission === "default") permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      throw new Error("Permite las notificaciones de Nexa en la configuración del navegador.");
+  try {
+    return Notification.requestPermission().catch((error) => {
+      console.warn("No se pudo solicitar permiso para notificaciones:", error);
+      return "default";
+    });
+  } catch (error) {
+    console.warn("No se pudo solicitar permiso para notificaciones:", error);
+    return Promise.resolve("default");
+  }
+}
+
+async function registerPushSubscription() {
+  const status = document.getElementById("push-notification-status");
+  status.classList.remove("is-error");
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
+    return false;
+  }
+  if (Notification.permission !== "granted") {
+    status.textContent = Notification.permission === "denied"
+      ? "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador."
+      : "El navegador todavía no ha concedido permiso para las notificaciones.";
+    return false;
+  }
+
+  try {
+    const publicKey = state.pushPublicKey || await loadPushPublicKey();
+    if (!publicKey) {
+      throw new Error(state.pushConfigurationError || "Push no está configurado en el servidor.");
     }
-
-    const { publicKey } = await apiRequest("/api/push/vapid-public-key");
     await navigator.serviceWorker.register("/service-worker.js");
     const registration = await navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
@@ -1605,56 +1643,54 @@ async function enablePushNotifications() {
         applicationServerKey: urlBase64ToUint8Array(publicKey),
       });
     }
-
     await apiRequest("/api/push/subscriptions", {
       method: "POST",
       body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
-    button.dataset.pushSubscribed = "true";
-    button.textContent = "Desactivar avisos en este dispositivo";
-    status.textContent = "Avisos activados en este dispositivo.";
+    status.textContent = "Los avisos de Nexa están activos en este dispositivo.";
+    return true;
   } catch (error) {
     status.textContent = error.message;
     status.classList.add("is-error");
-    console.error("No se pudieron activar las notificaciones push:", error);
-  } finally {
-    button.disabled = false;
+    console.error("No se pudo registrar la suscripción push:", error);
+    return false;
   }
 }
 
-async function disablePushNotifications() {
+async function refreshPushNotificationControls() {
   const status = document.getElementById("push-notification-status");
-  const button = document.getElementById("btn-enable-push");
-  button.disabled = true;
   status.classList.remove("is-error");
+  if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+      !("PushManager" in window) || !("Notification" in window)) {
+    status.textContent = "Las notificaciones requieren un navegador compatible y una conexión HTTPS.";
+    return;
+  }
+  if (Notification.permission === "denied") {
+    status.textContent = "Las notificaciones están bloqueadas. Permítelas en la configuración del navegador.";
+    return;
+  }
+
   try {
     const registration = await navigator.serviceWorker.getRegistration();
     const subscription = registration ? await registration.pushManager.getSubscription() : null;
-    if (subscription) {
-      await apiRequest("/api/push/subscriptions", {
-        method: "DELETE",
-        body: JSON.stringify({ endpoint: subscription.endpoint }),
-      });
-      await subscription.unsubscribe();
+    if (subscription && Notification.permission === "granted") {
+      status.textContent = "Los avisos de Nexa están activos en este dispositivo.";
+      return;
     }
-    button.dataset.pushSubscribed = "false";
-    button.textContent = "Activar avisos en este dispositivo";
-    status.textContent = "Avisos desactivados en este dispositivo.";
+    if (Notification.permission === "granted") {
+      await registerPushSubscription();
+      return;
+    }
+    const publicKey = state.pushPublicKey || await loadPushPublicKey();
+    if (!publicKey) {
+      throw new Error(state.pushConfigurationError || "Push no está configurado en el servidor.");
+    }
+    status.textContent = "Al iniciar sesión, el navegador te pedirá permiso una sola vez para activar los avisos en este dispositivo.";
   } catch (error) {
     status.textContent = error.message;
     status.classList.add("is-error");
-    console.error("No se pudieron desactivar las notificaciones push:", error);
-  } finally {
-    button.disabled = false;
+    console.error("No se pudo comprobar la suscripción push:", error);
   }
-}
-
-async function togglePushNotifications() {
-  if (document.getElementById("btn-enable-push").dataset.pushSubscribed === "true") {
-    await disablePushNotifications();
-    return;
-  }
-  await enablePushNotifications();
 }
 
 function showNewMessageNotifications(items) {
@@ -1866,6 +1902,9 @@ async function selectConversation(conversation) {
   state.activeConversationId = conversation.id;
   state.activeConversation = conversation;
   state.activeConversationUpdatedAt = conversation.updatedAt || null;
+  state.selectedMessageId = null;
+  document.getElementById("message-action-toolbar").hidden = false;
+  document.getElementById("selected-message-emoji-picker").hidden = true;
   messagesDialogEl.classList.add("has-active-conversation");
   const title = conversation.isGroup
     ? conversation.title || (conversation.members || []).map((member) => member.displayName).join(", ")
@@ -1879,13 +1918,20 @@ async function selectConversation(conversation) {
   const moreMenu = document.getElementById("conversation-more-menu");
   moreMenu.hidden = true;
   document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
-  document.getElementById("btn-toggle-mute-chat").innerHTML = conversation.muted
-    ? '<span aria-hidden="true">🔔</span> Activar notificaciones'
-    : '<span aria-hidden="true">🔕</span> Silenciar';
-  document.getElementById("btn-toggle-restrict-chat").innerHTML = conversation.restricted
-    ? '<span aria-hidden="true">↩</span> Quitar restricción'
-    : '<span aria-hidden="true">⏱</span> Restringir';
+  document.querySelector("#btn-toggle-mute-chat .conversation-menu-copy strong").textContent =
+    conversation.muted ? "Activar avisos" : "Silenciar avisos";
+  document.querySelector("#btn-toggle-mute-chat .conversation-menu-copy small").textContent =
+    conversation.muted ? "Volver a recibir avisos de este chat" : "Dejar de recibir avisos de este chat";
+  document.querySelector("#btn-toggle-mute-chat .icon-3d").textContent =
+    conversation.muted ? "🔔" : "🔕";
+  document.querySelector("#btn-toggle-restrict-chat .conversation-menu-copy strong").textContent =
+    conversation.restricted ? "Quitar restricción" : "Restringir conversación";
+  document.querySelector("#btn-toggle-restrict-chat .conversation-menu-copy small").textContent =
+    conversation.restricted ? "Restaurar el contacto normal" : "Limitar el contacto y pausar avisos";
+  document.querySelector("#btn-toggle-restrict-chat .icon-3d").textContent =
+    conversation.restricted ? "↩️" : "⏳";
   document.getElementById("btn-block-chat").hidden = conversation.isGroup;
+  document.getElementById("btn-report-chat").hidden = conversation.isGroup;
   document.getElementById("conversation-call-actions").hidden = conversation.isGroup;
   document.getElementById("message-form").hidden = false;
   await loadPinnedMessages(conversation.id);
@@ -2047,6 +2093,46 @@ async function setTypingStatus(typing, refresh = false) {
   }
 }
 
+function selectMessage(messageElement) {
+  const toolbar = document.getElementById("message-action-toolbar");
+  const picker = document.getElementById("selected-message-emoji-picker");
+  document.querySelectorAll(".message-bubble.is-selected").forEach((message) => {
+    message.classList.remove("is-selected");
+    message.removeAttribute("aria-current");
+  });
+  if (!messageElement) {
+    state.selectedMessageId = null;
+    toolbar.hidden = !state.activeConversationId;
+    picker.hidden = true;
+    document.getElementById("selected-message-summary").textContent =
+      "Selecciona un mensaje para fijarlo o reaccionar.";
+    document.getElementById("btn-pin-selected-message").disabled = true;
+    document.getElementById("btn-like-selected-message").disabled = true;
+    document.getElementById("btn-react-selected-message").disabled = true;
+    return;
+  }
+
+  state.selectedMessageId = messageElement.dataset.messageId;
+  messageElement.classList.add("is-selected");
+  messageElement.setAttribute("aria-current", "true");
+  toolbar.hidden = false;
+  picker.hidden = true;
+  const sender = messageElement.querySelector("small")?.textContent.split(" · ")[0] || "Mensaje";
+  const body = messageElement.querySelector("p")?.textContent.trim();
+  document.getElementById("selected-message-summary").textContent =
+    `${sender}: ${body ? body.slice(0, 90) : "contenido multimedia"}`;
+  const pinned = messageElement.dataset.isPinned === "true";
+  document.getElementById("btn-pin-selected-label").textContent =
+    pinned ? "Quitar fijado" : "Fijar mensaje";
+  document.getElementById("btn-pin-selected-message").setAttribute(
+    "aria-label",
+    pinned ? "Quitar fijado al mensaje seleccionado" : "Fijar mensaje seleccionado"
+  );
+  document.getElementById("btn-pin-selected-message").disabled = false;
+  document.getElementById("btn-like-selected-message").disabled = false;
+  document.getElementById("btn-react-selected-message").disabled = false;
+}
+
 async function loadMessages(conversationId) {
   const messagesList = document.getElementById("messages-list");
   const distanceFromBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight;
@@ -2062,6 +2148,7 @@ async function loadMessages(conversationId) {
     if (state.activeConversationId !== conversationId) return;
     if (messages.length === 0) {
       messagesList.innerHTML = '<p class="social-empty">Saluda y empieza la conversación.</p>';
+      selectMessage(null);
       return;
     }
 
@@ -2080,20 +2167,16 @@ async function loadMessages(conversationId) {
           : "Enviado"
         : "";
       const reactions = (message.reactions || []).map((reaction) =>
-        `<button class="message-reaction ${reaction.reactedByMe ? "is-selected" : ""}" type="button" data-reaction-message="${escapeHTML(message.id)}" data-reaction-emoji="${escapeHTML(reaction.emoji)}">${escapeHTML(reaction.emoji)} ${reaction.count}</button>`
+        `<span class="message-reaction${reaction.reactedByMe ? " is-selected" : ""}">${escapeHTML(reaction.emoji)} ${reaction.count}</span>`
       ).join("");
+      const senderName = message.isMine ? "Tú" : message.senderName;
       return `
-        <article id="message-${escapeHTML(message.id)}" class="message-bubble ${message.isMine ? "mine" : ""}">
+        <article id="message-${escapeHTML(message.id)}" class="message-bubble ${message.isMine ? "mine" : ""}" data-message-id="${escapeHTML(message.id)}" data-is-pinned="${Boolean(message.pinned)}" tabindex="0" aria-label="Mensaje de ${escapeHTML(senderName)}. Selecciona para abrir sus acciones.">
           ${message.body ? `<p>${linkifyChatText(message.body)}</p>` : ""}
           ${message.sharedContact ? `<div class="shared-contact-card"><span aria-hidden="true">♙</span><button class="shared-contact-link" type="button" data-shared-contact="${escapeHTML(message.sharedContact.displayName)}">${escapeHTML(message.sharedContact.displayName)}</button><small>Contacto de Nexa</small></div>` : ""}
           ${renderChatMedia(message.mediaItems)}
-          <small>${message.isMine ? "Tú" : escapeHTML(message.senderName)} · ${escapeHTML(time)}${receipt ? ` · ${escapeHTML(receipt)}` : ""}</small>
-          <div class="message-actions">
-            ${message.pinned ? '<span class="message-pinned-indicator">📌 Fijado</span>' : `<button class="message-pin-button" type="button" data-pin-message="${escapeHTML(message.id)}">📌 Fijar</button>`}
-            <button class="message-like-button" type="button" data-reaction-message="${escapeHTML(message.id)}" data-reaction-emoji="❤️" aria-label="Dar me gusta al mensaje">♡</button>
-            <button class="message-react-button" type="button" data-reaction-menu="${escapeHTML(message.id)}" aria-label="Reaccionar con emoji">☺</button>
-          </div>
-          <div class="message-reactions">${reactions}</div>
+          <small>${escapeHTML(senderName)} · ${escapeHTML(time)}${receipt ? ` · ${escapeHTML(receipt)}` : ""}</small>
+          ${reactions ? `<div class="message-reactions" aria-label="Reacciones recibidas">${reactions}</div>` : ""}
           ${message.isMine ? "" : `<button class="report-inline btn-message-report" type="button" data-report-id="${escapeHTML(message.id)}">Reportar mensaje</button>`}
         </article>
       `;
@@ -2104,27 +2187,26 @@ async function loadMessages(conversationId) {
     messagesList.querySelectorAll("[data-shared-contact]").forEach((button) => {
       button.onclick = () => void openProfile(button.dataset.sharedContact);
     });
-    messagesList.querySelectorAll("[data-pin-message]").forEach((button) => {
-      button.onclick = () => void pinMessage(button.dataset.pinMessage);
+    messagesList.querySelectorAll(".message-bubble").forEach((messageElement) => {
+      messageElement.addEventListener("click", (event) => {
+        if (event.target.closest("button, a, input, video, audio")) return;
+        selectMessage(messageElement);
+      });
+      messageElement.addEventListener("keydown", (event) => {
+        if (event.target !== messageElement || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        selectMessage(messageElement);
+      });
     });
-    messagesList.querySelectorAll("[data-reaction-message]").forEach((button) => {
-      button.onclick = () => void toggleMessageReaction(
-        button.dataset.reactionMessage,
-        button.dataset.reactionEmoji
-      );
-    });
-    messagesList.querySelectorAll("[data-reaction-menu]").forEach((button) => {
-      button.onclick = () => {
-        const picker = document.getElementById("message-emoji-picker");
-        picker.dataset.messageId = button.dataset.reactionMenu;
-        picker.hidden = !picker.hidden;
-        picker.focus();
-      };
-    });
-    document.getElementById("message-emoji-picker").innerHTML =
-      ["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) =>
-        `<button type="button" class="message-emoji-option" data-emoji="${emoji}">${emoji}</button>`
-      ).join("");
+    const emojiOptions = ["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) =>
+      `<button type="button" class="message-emoji-option" data-emoji="${emoji}">${emoji}</button>`
+    ).join("");
+    document.getElementById("message-emoji-picker").innerHTML = emojiOptions;
+    document.getElementById("selected-message-emoji-picker").innerHTML = emojiOptions;
+    const selectedMessage = state.selectedMessageId
+      ? document.getElementById(`message-${state.selectedMessageId}`)
+      : null;
+    selectMessage(selectedMessage);
     messagesList.scrollTop = stickToBottom ? messagesList.scrollHeight : previousScroll;
   } catch (error) {
     messagesList.innerHTML = `<p class="social-error">${escapeHTML(error.message)}</p>`;
@@ -2734,6 +2816,9 @@ authModalEl.addEventListener("click", (event) => {
 });
 authFormEl.onsubmit = async (event) => {
   event.preventDefault();
+  const pushPermissionRequest = state.authEnabled && state.pushPublicKey
+    ? requestPushPermissionFromGesture()
+    : null;
   const messageEl = document.getElementById("auth-message");
   const payload = {
     email: document.getElementById("auth-email").value,
@@ -2751,6 +2836,10 @@ authFormEl.onsubmit = async (event) => {
     });
     state.authEnabled = true;
     state.currentUser = result.user;
+    const pushPermission = pushPermissionRequest
+      ? await pushPermissionRequest
+      : window.Notification?.permission;
+    if (pushPermission === "granted") void registerPushSubscription();
     state.savedThreadIds.clear();
     closeAuthModal();
     updateAccountButton();
@@ -2808,6 +2897,10 @@ document.getElementById("btn-close-messaging-settings").onclick = () => {
   document.getElementById("messaging-settings-panel").hidden = true;
   document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
 };
+function closeConversationMoreMenu() {
+  document.getElementById("conversation-more-menu").hidden = true;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+}
 document.getElementById("btn-conversation-more").onclick = () => {
   const menu = document.getElementById("conversation-more-menu");
   menu.hidden = !menu.hidden;
@@ -2816,8 +2909,7 @@ document.getElementById("btn-conversation-more").onclick = () => {
 document.addEventListener("click", (event) => {
   const target = event.target;
   if (!target.closest(".conversation-more-wrap")) {
-    document.getElementById("conversation-more-menu").hidden = true;
-    document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+    closeConversationMoreMenu();
   }
   if (!target.closest("#messaging-settings-panel") && !target.closest("#btn-messaging-settings")) {
     document.getElementById("messaging-settings-panel").hidden = true;
@@ -2829,27 +2921,39 @@ document.addEventListener("click", (event) => {
   }
 });
 document.getElementById("btn-toggle-mute-chat").onclick = () => {
+  closeConversationMoreMenu();
   if (state.activeConversation) {
     void updateConversationSettings({ muted: !state.activeConversation.muted });
   }
 };
 document.getElementById("btn-toggle-restrict-chat").onclick = () => {
+  closeConversationMoreMenu();
   if (state.activeConversation) {
     const restricted = !state.activeConversation.restricted;
     void updateConversationSettings({ restricted, muted: restricted ? true : false });
   }
 };
+document.getElementById("btn-report-chat").onclick = () => {
+  closeConversationMoreMenu();
+  const conversation = state.activeConversation;
+  if (!conversation || conversation.isGroup || !conversation.otherUserId) return;
+  openReportForm("user", conversation.otherUserId, `la cuenta ${conversation.otherUserName}`);
+};
 document.getElementById("btn-delete-chat").onclick = async () => {
-  if (!state.activeConversationId || !window.confirm("¿Eliminar este chat de tu bandeja? No se eliminará para los demás.")) return;
+  closeConversationMoreMenu();
+  if (!state.activeConversationId || !window.confirm("¿Eliminar esta conversación de tu bandeja? No se eliminará para la otra persona.")) return;
   try {
     await apiRequest(`/api/conversations/${encodeURIComponent(state.activeConversationId)}`, { method: "DELETE" });
     state.activeConversationId = null;
     state.activeConversation = null;
     state.activeConversationUpdatedAt = null;
+    state.selectedMessageId = null;
     window.clearInterval(typingPollingTimer);
     document.querySelector(".conversation-actions").hidden = true;
     document.getElementById("message-form").hidden = true;
     document.getElementById("pinned-messages").hidden = true;
+    document.getElementById("message-action-toolbar").hidden = true;
+    document.getElementById("selected-message-emoji-picker").hidden = true;
     messagesDialogEl.classList.remove("has-active-conversation");
     conversationHeadingContentEl.innerHTML = '<div><strong>Elige una conversación</strong><small>El chat se eliminó de tu bandeja.</small></div>';
     document.getElementById("messages-list").innerHTML = "";
@@ -2859,15 +2963,21 @@ document.getElementById("btn-delete-chat").onclick = async () => {
   }
 };
 document.getElementById("btn-block-chat").onclick = async () => {
+  closeConversationMoreMenu();
   const name = state.activeConversation?.otherUserName;
   if (!name || !window.confirm(`¿Bloquear a ${name}? No podrá escribirte ni ver tu contenido.`)) return;
   try {
     await apiRequest(`/api/profiles/${encodeURIComponent(name)}/block`, { method: "POST" });
     state.activeConversationId = null;
     state.activeConversation = null;
+    state.activeConversationUpdatedAt = null;
+    state.selectedMessageId = null;
+    window.clearInterval(typingPollingTimer);
     document.querySelector(".conversation-actions").hidden = true;
     document.getElementById("message-form").hidden = true;
     document.getElementById("pinned-messages").hidden = true;
+    document.getElementById("message-action-toolbar").hidden = true;
+    document.getElementById("selected-message-emoji-picker").hidden = true;
     messagesDialogEl.classList.remove("has-active-conversation");
     document.getElementById("messages-list").innerHTML = "";
     await loadConversations();
@@ -2908,7 +3018,6 @@ document.getElementById("message-permission-select").onchange = async (event) =>
   };
 });
 document.getElementById("btn-notifications").onclick = openNotifications;
-document.getElementById("btn-enable-push").onclick = togglePushNotifications;
 document.getElementById("btn-close-notifications").onclick = () => {
   notificationsModalEl.classList.add("hidden");
 };
@@ -2954,24 +3063,43 @@ document.getElementById("message-body").addEventListener("input", (event) => {
 });
 document.getElementById("btn-message-emoji").onclick = () => {
   const picker = document.getElementById("message-emoji-picker");
-  picker.dataset.messageId = "";
   picker.hidden = !picker.hidden;
 };
 document.getElementById("message-emoji-picker").addEventListener("click", (event) => {
   const button = event.target.closest("[data-emoji]");
   if (!button) return;
   const picker = event.currentTarget;
-  const messageId = picker.dataset.messageId;
-  if (messageId) {
-    void toggleMessageReaction(messageId, button.dataset.emoji);
-  } else {
-    const input = document.getElementById("message-body");
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-    input.setRangeText(button.dataset.emoji, start, end, "end");
-    input.focus();
-  }
+  const input = document.getElementById("message-body");
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  input.setRangeText(button.dataset.emoji, start, end, "end");
+  input.focus();
   picker.hidden = true;
+});
+document.getElementById("btn-pin-selected-message").onclick = () => {
+  if (!state.selectedMessageId) return;
+  const selected = document.getElementById(`message-${state.selectedMessageId}`);
+  if (selected?.dataset.isPinned === "true") {
+    void unpinMessage(state.selectedMessageId);
+  } else {
+    void pinMessage(state.selectedMessageId);
+  }
+};
+document.getElementById("btn-like-selected-message").onclick = () => {
+  if (state.selectedMessageId) void toggleMessageReaction(state.selectedMessageId, "❤️");
+};
+document.getElementById("btn-react-selected-message").onclick = () => {
+  if (!state.selectedMessageId) return;
+  const picker = document.getElementById("selected-message-emoji-picker");
+  picker.hidden = !picker.hidden;
+  if (!picker.hidden) picker.querySelector("button")?.focus();
+};
+document.getElementById("btn-clear-selected-message").onclick = () => selectMessage(null);
+document.getElementById("selected-message-emoji-picker").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-emoji]");
+  if (!button || !state.selectedMessageId) return;
+  void toggleMessageReaction(state.selectedMessageId, button.dataset.emoji);
+  event.currentTarget.hidden = true;
 });
 document.getElementById("btn-message-contact").onclick = shareContact;
 document.getElementById("btn-start-audio-call").onclick = () => void startPrivateCall("audio");
@@ -3171,7 +3299,8 @@ document.getElementById("btn-publish").onclick = async () => {
   if (!validateSelectedFiles(files)) return;
 
   if (!state.activeCircleId) {
-    alert("Selecciona o crea un círculo primero.");
+    closeCreatePostModal();
+    openCommunitiesModal();
     return;
   }
 
@@ -3291,6 +3420,23 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   };
 });
 
+document.querySelectorAll(".interest-chip").forEach((button) => {
+  button.addEventListener("click", async () => {
+    document.querySelectorAll(".interest-chip").forEach((chip) => {
+      const selected = chip === button;
+      chip.classList.toggle("is-active", selected);
+      chip.setAttribute("aria-pressed", String(selected));
+    });
+
+    state.currentFeed = "explore";
+    state.searchQuery = button.dataset.interest || "";
+    feedSearchEl.value = state.searchQuery;
+    updateTabUI();
+    renderCircles();
+    await loadThreads();
+  });
+});
+
 appDockEl?.addEventListener("click", (event) => {
   const button = event.target.closest(".dock-item");
   if (!button) return;
@@ -3303,6 +3449,8 @@ appDockEl?.addEventListener("click", (event) => {
     updateTabUI();
     renderCircles();
     void loadThreads();
+  } else if (action === "communities") {
+    openCommunitiesModal();
   } else if (action === "create") {
     openCreatePostModal(button);
   } else if (action === "notifications") {
@@ -3310,6 +3458,58 @@ appDockEl?.addEventListener("click", (event) => {
   } else if (action === "profile") {
     document.getElementById("btn-my-profile")?.click();
   }
+});
+
+document.getElementById("btn-new-circle").onclick = openCommunitiesModal;
+document.getElementById("btn-close-communities").onclick = closeCommunitiesModal;
+communitiesModalEl.addEventListener("click", (event) => {
+  if (event.target === communitiesModalEl) closeCommunitiesModal();
+});
+communitiesModalListEl.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-community-id]");
+  if (!button) return;
+  state.activeCircleId = button.dataset.communityId;
+  state.currentFeed = "circle";
+  closeCommunitiesModal();
+  updateTabUI();
+  renderCircles();
+  void loadThreads();
+});
+createCommunityFormEl.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!requireSignedIn()) return;
+
+  const nameInput = document.getElementById("community-name");
+  const descriptionInput = document.getElementById("community-description");
+  const message = document.getElementById("community-create-message");
+  const submitButton = document.getElementById("btn-create-community");
+  message.textContent = "";
+  submitButton.disabled = true;
+  try {
+    const created = await apiRequest("/api/circles", {
+      method: "POST",
+      body: JSON.stringify({
+        name: nameInput.value.trim(),
+        description: descriptionInput.value.trim(),
+      }),
+    });
+    state.activeCircleId = created.id;
+    state.currentFeed = "circle";
+    nameInput.value = "";
+    descriptionInput.value = "";
+    closeCommunitiesModal();
+    updateTabUI();
+    await loadCircles();
+    renderCircles();
+    await loadThreads();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+feedContainerEl.addEventListener("click", (event) => {
+  if (event.target.closest("[data-create-community]")) openCommunitiesModal();
 });
 
 storiesListEl.addEventListener("click", (event) => {
@@ -3395,6 +3595,14 @@ storyCreateFormEl.addEventListener("submit", async (event) => {
 const feedSearchEl = document.getElementById("feed-search");
 feedSearchEl.addEventListener("input", () => {
   state.searchQuery = feedSearchEl.value;
+  const selectedChip = Array.from(document.querySelectorAll(".interest-chip"))
+    .find((chip) => chip.dataset.interest === state.searchQuery) ||
+    document.querySelector('.interest-chip[data-interest=""]');
+  document.querySelectorAll(".interest-chip").forEach((chip) => {
+    const selected = chip === selectedChip;
+    chip.classList.toggle("is-active", selected);
+    chip.setAttribute("aria-pressed", String(selected));
+  });
   renderFeed();
 });
 
@@ -3432,32 +3640,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 // Crear nuevo Círculo en el backend
-document.getElementById("btn-new-circle").onclick = async () => {
-  if (!requireSignedIn()) return;
-  const name = prompt("Nombre del nuevo Círculo comunitario:");
-  if (!name || !name.trim()) return;
-  const description = prompt("Descripción breve del círculo:") || "Espacio comunitario";
-
-  try {
-    const created = await apiRequest("/api/circles", {
-      method: "POST",
-      body: JSON.stringify({
-        name: name.trim(),
-        description: description.trim(),
-      }),
-    });
-
-    state.activeCircleId = created.id;
-    state.currentFeed = "circle";
-    updateTabUI();
-    await loadCircles();
-    renderCircles();
-    await loadThreads();
-  } catch (err) {
-    alert(`Error al crear el círculo: ${err.message}`);
-  }
-};
-
 // Modal para continuar / evolucionar un hilo
 function openReplyModal(thread) {
   state.replyingThreadId = thread.id;
@@ -3534,12 +3716,16 @@ document.getElementById("btn-submit-reply").onclick = async () => {
 // Inicialización
 async function init() {
   updateTabUI();
+  void loadPushPublicKey();
   try {
     const account = await apiRequest("/api/auth/me");
     state.authEnabled = account.enabled;
     state.currentUser = account.user;
     updateAccountButton();
     if (state.authEnabled && state.currentUser) {
+      if (window.Notification?.permission === "granted") {
+        void registerPushSubscription();
+      }
       await loadSavedThreads();
       try {
         await loadNotifications(false);
@@ -3556,6 +3742,7 @@ async function init() {
     const sharedThreadId = urlParams.get("thread");
     const liveStreamId = urlParams.get("live");
     const sharedConversationId = urlParams.get("conversation");
+    const sharedProfileName = urlParams.get("profile");
     if (sharedThreadId) {
       state.currentFeed = "explore";
       updateTabUI();
@@ -3577,6 +3764,16 @@ async function init() {
           detail: { streamId: liveStreamId },
         }));
       }, 0);
+    }
+    if (sharedProfileName) {
+      urlParams.delete("profile");
+      const cleanedSearch = urlParams.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${cleanedSearch ? `?${cleanedSearch}` : ""}${window.location.hash}`
+      );
+      await openProfile(sharedProfileName);
     }
     if (sharedConversationId &&
         state.currentUser &&

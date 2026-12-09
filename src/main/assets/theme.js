@@ -3,7 +3,6 @@
   const SKIN_KEY = "nexa:skin";
   const THEMES = new Set(["aurora", "ocean", "sunset", "forest", "mono"]);
   const root = document.documentElement;
-  const systemPrefersLight = window.matchMedia("(prefers-color-scheme: light)").matches;
   let savedTheme = null;
   let savedSkin = null;
 
@@ -16,7 +15,7 @@
     console.error("No se pudieron leer las preferencias de apariencia:", error);
   }
 
-  root.dataset.theme = savedTheme || (systemPrefersLight ? "light" : "dark");
+  root.dataset.theme = savedTheme || "dark";
   root.dataset.skin = savedSkin || "aurora";
 
   function updateThemeButton(theme) {

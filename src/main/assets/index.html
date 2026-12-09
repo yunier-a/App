@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Nexa — Comunidad en movimiento</title>
-  <meta name="theme-color" content="#090e3a" />
+  <meta name="theme-color" content="#101114" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Nexa" />
@@ -22,40 +22,41 @@
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">N</span>
         <div>
-          <h1>Nexa</h1>
+          <h1>NEXA</h1>
           <span class="brand-caption">IDEAS QUE CONECTAN</span>
         </div>
       </div>
 
-      <p class="section-label"><span>Tus círculos</span><span id="circles-count" class="section-count">00</span></p>
+      <p class="section-label"><span>Mis comunidades</span><span id="circles-count" class="section-count">00</span></p>
       <nav id="circles-list" class="circles-list"></nav>
+      <p id="circle-empty-state" class="circle-empty-state" hidden>Aún no has creado una comunidad.</p>
 
-      <button id="btn-new-circle" class="btn-outline">+ Crear Círculo</button>
+      <button id="btn-new-circle" class="btn-outline" type="button">+ Crear comunidad</button>
 
       <div class="sidebar-note">
-        <span class="sidebar-note-mark">✳</span>
-        <p>Las buenas ideas<br />crecen en comunidad.</p>
+        <span class="sidebar-note-mark" aria-hidden="true">✦</span>
+        <p>Conecta con ideas<br />que te mueven.</p>
       </div>
     </aside>
 
     <!-- Área principal -->
     <main class="main-content">
-      <header class="home-brandbar" aria-label="Nexa">
-        <span class="brand-icon" aria-hidden="true">N</span>
-        <div class="home-brand-copy">
-          <h1>Nexa</h1>
-          <p>Conecta, comparte y disfruta</p>
-        </div>
-      </header>
-
       <header class="topbar">
+        <div class="home-brandbar">
+          <span class="brand-icon" aria-hidden="true">N</span>
+          <div class="home-brand-copy">
+            <h1>NEXA</h1>
+            <p>Conecta, comparte y disfruta</p>
+          </div>
+        </div>
         <div class="feed-tabs">
-          <button class="tab-btn" data-feed="saved">Guardados</button>
+          <button class="tab-btn active" type="button" data-feed="circle">Para ti</button>
+          <button class="tab-btn" type="button" data-feed="saved">Guardados</button>
         </div>
 
         <div class="topbar-actions">
           <div class="active-circle-badge" id="active-circle-header">
-            Cargando círculo...
+            Para ti
           </div>
           <button id="btn-messages" class="toolbar-action" type="button" aria-label="Abrir mensajes">
             <span aria-hidden="true">✉</span><span>Mensajes</span><span id="messages-badge" class="toolbar-badge" hidden>0</span>
@@ -111,12 +112,31 @@
         <div class="stories-heading">
           <div>
             <p class="feed-kicker">MOMENTOS DE TU RED</p>
-            <h2 id="stories-title">Estados</h2>
+            <h2 id="stories-title">Historias</h2>
           </div>
           <p id="stories-status" class="stories-status" role="status" aria-live="polite"></p>
         </div>
         <div id="stories-list" class="stories-list" aria-label="Estados recientes">
           <p class="social-empty">Cargando estados...</p>
+        </div>
+      </section>
+
+      <section class="interest-discovery" aria-labelledby="interest-discovery-title">
+        <div class="interest-discovery-heading">
+          <div>
+            <p class="feed-kicker">DESCUBRE TU PRÓXIMA IDEA</p>
+            <h2 id="interest-discovery-title">Explora por intereses</h2>
+          </div>
+          <span class="interest-discovery-note">Conversaciones de toda la comunidad</span>
+        </div>
+        <div class="interest-chips" role="group" aria-label="Filtrar publicaciones por interés">
+          <button class="interest-chip is-active" type="button" data-interest="" aria-pressed="true">✦ Todo</button>
+          <button class="interest-chip" type="button" data-interest="creadores" aria-pressed="false">✳ Creadores</button>
+          <button class="interest-chip" type="button" data-interest="tecnología" aria-pressed="false">⌘ Tecnología</button>
+          <button class="interest-chip" type="button" data-interest="diseño" aria-pressed="false">✎ Diseño</button>
+          <button class="interest-chip" type="button" data-interest="fotografía" aria-pressed="false">▧ Fotografía</button>
+          <button class="interest-chip" type="button" data-interest="música" aria-pressed="false">♫ Música</button>
+          <button class="interest-chip" type="button" data-interest="bienestar" aria-pressed="false">☼ Bienestar</button>
         </div>
       </section>
 
@@ -165,8 +185,8 @@
         </article>
         <article class="stat-card">
           <span class="stat-icon stat-icon-blue">◉</span>
-          <div><p>Tus círculos</p><strong id="stat-circle-count">00</strong></div>
-          <span class="stat-caption">espacios para explorar</span>
+          <div><p>Comunidades</p><strong id="stat-circle-count">00</strong></div>
+          <span class="stat-caption">creadas por sus miembros</span>
         </article>
       </section>
 
@@ -174,9 +194,9 @@
       <section class="feed-section">
         <div class="feed-heading">
           <div>
-            <p class="feed-kicker">LA CONVERSACIÓN</p>
-            <h2 id="feed-heading-title">Hilos recientes</h2>
-            <p id="feed-summary" class="feed-summary">Ideas que la comunidad está haciendo crecer.</p>
+            <p class="feed-kicker">TU FEED</p>
+            <h2 id="feed-heading-title">Para ti</h2>
+            <p id="feed-summary" class="feed-summary">Ideas y momentos de la comunidad.</p>
           </div>
           <div class="feed-tools">
             <label class="feed-search">
@@ -240,15 +260,34 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       <span>Crear</span>
     </button>
-    <button class="dock-item" type="button" data-dock-action="notifications">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg>
-      <span>Notificaciones</span>
+    <button class="dock-item" type="button" data-dock-action="communities" aria-label="Abrir comunidades">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 20v-1.2A4.8 4.8 0 0 1 7.8 14h2.4a4.8 4.8 0 0 1 4.8 4.8V20M16 5.2a3.1 3.1 0 0 1 0 5.9M17.3 14.2a4.6 4.6 0 0 1 3.7 4.5V20" /></svg>
+      <span>Comunidades</span>
     </button>
     <button class="dock-item" type="button" data-dock-action="profile">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
       <span>Perfil</span>
     </button>
   </nav>
+
+  <div id="communities-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="communities-modal-title">
+    <section class="social-dialog communities-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">CREA TU ESPACIO</p><h2 id="communities-modal-title">Comunidades</h2></div>
+        <button id="btn-close-communities" class="btn-icon" type="button" aria-label="Cerrar comunidades">✕</button>
+      </header>
+      <p class="communities-intro">No hay comunidades predeterminadas. Explora las que ya crearon sus miembros o crea la tuya.</p>
+      <div id="communities-modal-list" class="communities-modal-list"></div>
+      <form id="create-community-form" class="create-community-form">
+        <label for="community-name">Nombre de la comunidad</label>
+        <input id="community-name" class="input-field" type="text" maxlength="60" placeholder="Ej. Diseño y creatividad" required />
+        <label for="community-description">Descripción</label>
+        <textarea id="community-description" class="textarea-field" maxlength="240" rows="2" placeholder="¿De qué quieren conversar?"></textarea>
+        <p id="community-create-message" class="auth-message" role="status" aria-live="polite"></p>
+        <button id="btn-create-community" class="btn-primary" type="submit">Crear comunidad</button>
+      </form>
+    </section>
+  </div>
 
   <aside id="message-toast-region" class="message-toast-region" aria-label="Mensajes nuevos" aria-live="polite" aria-relevant="additions"></aside>
 
@@ -443,22 +482,60 @@
             </div>
             <div class="conversation-actions" hidden>
               <div id="conversation-call-actions" class="conversation-call-actions">
-                <button id="btn-start-audio-call" class="conversation-icon-action" type="button" aria-label="Iniciar llamada de voz" title="Llamada de voz">☎</button>
-                <button id="btn-start-video-call" class="conversation-icon-action" type="button" aria-label="Iniciar videollamada" title="Videollamada">▣</button>
+                <button id="btn-start-audio-call" class="conversation-icon-action" type="button" aria-label="Iniciar llamada de voz" title="Llamada de voz"><span class="icon-3d icon-3d--call" aria-hidden="true">📞</span></button>
+                <button id="btn-start-video-call" class="conversation-icon-action" type="button" aria-label="Iniciar videollamada" title="Videollamada"><span class="icon-3d icon-3d--video" aria-hidden="true">📹</span></button>
               </div>
               <div class="conversation-more-wrap">
-                <button id="btn-conversation-more" class="conversation-icon-action" type="button" aria-label="Más opciones del chat" aria-controls="conversation-more-menu" aria-expanded="false" title="Más opciones">•••</button>
-                <div id="conversation-more-menu" class="conversation-more-menu" hidden>
-                  <button id="btn-toggle-mute-chat" type="button"><span aria-hidden="true">🔕</span> Silenciar</button>
-                  <button id="btn-toggle-restrict-chat" type="button"><span aria-hidden="true">⏱</span> Restringir</button>
-                  <button id="btn-block-chat" type="button"><span aria-hidden="true">⊘</span> Bloquear</button>
+                <button id="btn-conversation-more" class="conversation-icon-action" type="button" aria-label="Más opciones del chat" aria-controls="conversation-more-menu" aria-expanded="false" title="Más opciones"><span class="icon-3d icon-3d--settings" aria-hidden="true">⚙️</span></button>
+                <div id="conversation-more-menu" class="conversation-more-menu" role="group" aria-label="Opciones de la conversación" hidden>
+                  <button id="btn-toggle-mute-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--mute" aria-hidden="true">🔕</span>
+                    <span class="conversation-menu-copy"><strong>Silenciar avisos</strong><small>Dejar de recibir avisos de este chat</small></span>
+                  </button>
+                  <button id="btn-toggle-restrict-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--restrict" aria-hidden="true">⏳</span>
+                    <span class="conversation-menu-copy"><strong>Restringir conversación</strong><small>Limitar el contacto y pausar avisos</small></span>
+                  </button>
+                  <button id="btn-block-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--block" aria-hidden="true">🚫</span>
+                    <span class="conversation-menu-copy"><strong>Bloquear cuenta</strong><small>Impedir que esta persona te contacte</small></span>
+                  </button>
+                  <button id="btn-report-chat" class="conversation-menu-item" type="button">
+                    <span class="icon-3d icon-3d--report" aria-hidden="true">🚩</span>
+                    <span class="conversation-menu-copy"><strong>Reportar cuenta</strong><small>Enviar un reporte al equipo de Nexa</small></span>
+                  </button>
                   <hr />
-                  <button id="btn-delete-chat" class="is-danger" type="button"><span aria-hidden="true">⌫</span> Eliminar chat</button>
+                  <button id="btn-delete-chat" class="conversation-menu-item is-danger" type="button">
+                    <span class="icon-3d icon-3d--delete" aria-hidden="true">🗑️</span>
+                    <span class="conversation-menu-copy"><strong>Eliminar conversación</strong><small>Quitarla de tu bandeja, no de la otra persona</small></span>
+                  </button>
                 </div>
               </div>
             </div>
           </div>
           <div id="pinned-messages" class="pinned-messages" hidden></div>
+          <section id="message-action-toolbar" class="message-action-toolbar" aria-label="Acciones del mensaje seleccionado" hidden>
+            <div class="message-action-context">
+              <strong>Acciones del mensaje</strong>
+              <small id="selected-message-summary">Selecciona un mensaje para fijarlo o reaccionar.</small>
+            </div>
+            <div class="message-action-buttons">
+              <button id="btn-pin-selected-message" class="message-action-button" type="button" disabled>
+                <span class="icon-3d icon-3d--pin" aria-hidden="true">📌</span>
+                <span id="btn-pin-selected-label">Fijar</span>
+              </button>
+              <button id="btn-like-selected-message" class="message-action-button" type="button" aria-label="Dar me gusta al mensaje seleccionado" disabled>
+                <span class="icon-3d icon-3d--like" aria-hidden="true">❤️</span>
+                <span>Me gusta</span>
+              </button>
+              <button id="btn-react-selected-message" class="message-action-button" type="button" aria-label="Elegir una reacción para el mensaje seleccionado" disabled>
+                <span class="icon-3d icon-3d--reaction" aria-hidden="true">😊</span>
+                <span>Reaccionar</span>
+              </button>
+              <button id="btn-clear-selected-message" class="message-action-clear" type="button" aria-label="Cerrar acciones del mensaje">✕</button>
+            </div>
+            <div id="selected-message-emoji-picker" class="selected-message-emoji-picker" role="group" aria-label="Reacciones con emoji" hidden></div>
+          </section>
           <p id="conversation-typing" class="conversation-typing" role="status" aria-live="polite" hidden></p>
           <div id="messages-list" class="messages-list">
             <p class="social-empty">Tus mensajes aparecerán aquí.</p>
@@ -474,7 +551,7 @@
               <button id="btn-message-audio" class="message-tool-button" type="button" aria-label="Grabar mensaje de voz" title="Grabar mensaje de voz">🎙</button>
               <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje" title="Enviar"><span aria-hidden="true">➤</span></button>
             </div>
-            <div id="message-emoji-picker" class="message-emoji-picker" role="group" aria-label="Emojis" hidden></div>
+            <div id="message-emoji-picker" class="message-emoji-picker" role="group" aria-label="Emojis para el mensaje" hidden></div>
             <div id="message-attachment-preview" class="message-attachment-preview" aria-live="polite" hidden></div>
           </form>
         </section>
@@ -507,12 +584,11 @@
       <header class="social-dialog-header">
         <div><p class="social-kicker">LO QUE PASA EN TU RED</p><h2 id="notifications-modal-title">Notificaciones</h2></div>
         <div class="social-header-actions">
-          <button id="btn-enable-push" class="btn-outline" type="button">Activar avisos en este dispositivo</button>
           <button id="btn-read-notifications" class="btn-outline" type="button">Marcar leídas</button>
           <button id="btn-close-notifications" class="btn-icon" type="button" aria-label="Cerrar notificaciones">✕</button>
         </div>
       </header>
-      <p id="push-notification-status" class="auth-message push-notification-status" role="status">Activa los avisos para recibir alertas aunque Nexa esté cerrada.</p>
+      <p id="push-notification-status" class="auth-message push-notification-status" role="status">Nexa intentará activar los avisos al iniciar sesión. El navegador te pedirá permiso una sola vez en este dispositivo.</p>
       <div id="notifications-list" class="notifications-list">
         <p class="social-empty">Todavía no tienes notificaciones.</p>
       </div>
@@ -583,7 +659,7 @@
       <header class="social-dialog-header">
         <div>
           <p class="social-kicker">TU CONTENIDO Y TU COMUNIDAD</p>
-          <h2 id="creator-dashboard-title">Panel de creador</h2>
+          <h2 id="creator-dashboard-title">Estudio de creador</h2>
         </div>
         <div class="social-header-actions">
           <button id="btn-refresh-creator-dashboard" class="btn-outline" type="button">Actualizar</button>
@@ -603,6 +679,7 @@
         <button id="btn-close-auth" class="btn-icon" type="button" aria-label="Cerrar">✕</button>
       </header>
       <p class="auth-intro">Tu cuenta mantiene tus publicaciones, perfil y guardados sincronizados.</p>
+      <p class="auth-intro">Al iniciar sesión, el navegador puede pedir permiso para avisarte de mensajes, llamadas, respuestas y actividad, incluso si Nexa está cerrada.</p>
       <form id="auth-form" class="auth-form">
         <label id="auth-display-name-label" for="auth-display-name" hidden>Nombre visible</label>
         <input id="auth-display-name" class="input-field" type="text" minlength="2" maxlength="40" autocomplete="nickname" placeholder="¿Cómo te llamamos?" hidden />
