@@ -1828,7 +1828,7 @@ body[data-theme="dark"] .messages-dialog .message-bubble.mine small {
 .home-brand-copy h1 {
   margin: 0;
   color: var(--nx-text);
-  font-size: 1.35rem;
+  font-size: 1.7rem;
   letter-spacing: 0.02em;
   line-height: 1.1;
   text-shadow: 0 0 18px rgba(61, 225, 255, 0.28);
@@ -7587,7 +7587,7 @@ body[data-theme="light"] .private-call-controls button small {
 
   .stories-section {
     gap: 0;
-    padding: 12px 16px 10px;
+    padding: 16px 18px 12px;
     border-bottom: 1px solid rgba(120, 130, 155, 0.14);
     background: transparent;
   }
@@ -7597,26 +7597,26 @@ body[data-theme="light"] .private-call-controls button small {
   }
 
   .stories-list {
-    min-height: 76px;
+    min-height: 86px;
     align-items: start;
     gap: 16px;
     padding: 0;
   }
 
   .story-tile {
-    width: 64px;
-    gap: 5px;
+    width: 72px;
+    gap: 7px;
   }
 
   .story-bubble-button {
-    width: 58px;
-    height: 58px;
+    width: 64px;
+    height: 64px;
   }
 
   .story-label {
-    max-width: 64px;
+    max-width: 72px;
     color: #555f73;
-    font-size: 0.62rem;
+    font-size: 0.72rem;
   }
 
   .interest-discovery,
@@ -7627,10 +7627,11 @@ body[data-theme="light"] .private-call-controls button small {
     display: none !important;
   }
 
+  .app-shell[data-view="home"] .interest-discovery,
   .app-shell[data-view="explore"] .interest-discovery {
     display: grid !important;
-    gap: 10px;
-    padding: 14px 16px;
+    gap: 12px;
+    padding: 16px 18px 14px;
   }
 
   .interest-discovery-heading {
@@ -7645,7 +7646,7 @@ body[data-theme="light"] .private-call-controls button small {
 
   .interest-discovery-heading h2 {
     margin: 0;
-    font-size: 1rem;
+    font-size: 1.12rem;
   }
 
   .interest-discovery-actions {
@@ -7658,14 +7659,31 @@ body[data-theme="light"] .private-call-controls button small {
     min-height: 34px;
     padding: 6px 10px;
     font-size: 0.68rem;
+    border: 1px solid #e6e2f2;
+    background: #fff;
+    color: #6249c6;
+  }
+
+  .dock-create svg {
+    display: block;
+    width: 27px;
+    height: 27px;
+    stroke: #fff;
+    stroke-width: 2.4;
   }
 
   .interest-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
-    margin: 0 -16px;
-    padding: 1px 16px 4px;
+    margin: 0 -18px;
+    padding: 2px 18px 6px;
     scrollbar-width: none;
+  }
+
+  .interest-chip {
+    min-height: 38px;
+    padding: 8px 13px;
+    font-size: 0.76rem;
   }
 
   .interest-chips::-webkit-scrollbar {
@@ -7701,6 +7719,93 @@ body[data-theme="light"] .private-call-controls button small {
     box-shadow: 0 5px 16px rgba(32, 44, 75, 0.06);
   }
 
+  .feed-message-card.empty-card {
+    position: relative;
+    min-height: 310px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+    overflow: hidden;
+    padding: 28px 22px;
+    border-radius: 26px;
+    text-align: center;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(116, 95, 235, 0.12), transparent 58%),
+      #fff;
+  }
+
+  .feed-message-card.empty-card::before,
+  .feed-message-card.empty-card::after {
+    position: absolute;
+    z-index: 0;
+    width: 118px;
+    height: 118px;
+    border: 1px solid rgba(115, 93, 229, 0.12);
+    border-radius: 36px;
+    content: "";
+    transform: rotate(35deg);
+    pointer-events: none;
+  }
+
+  .feed-message-card.empty-card::before {
+    top: -74px;
+    left: -44px;
+  }
+
+  .feed-message-card.empty-card::after {
+    right: -52px;
+    bottom: -82px;
+  }
+
+  .feed-message-card.empty-card > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .feed-message-card.empty-card .message-icon {
+    display: grid;
+    width: 78px;
+    height: 78px;
+    place-items: center;
+    border: 1px solid rgba(127, 102, 235, 0.24);
+    border-radius: 26px;
+    background: linear-gradient(145deg, #f3edff, #e8eaff);
+    box-shadow: 0 12px 30px rgba(105, 80, 207, 0.15);
+    color: #7555d9;
+    font-size: 2.2rem;
+  }
+
+  .feed-message-card.empty-card > div {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    max-width: 310px;
+  }
+
+  .feed-message-card.empty-card strong {
+    font-size: 1.24rem;
+    line-height: 1.25;
+  }
+
+  .feed-message-card.empty-card p {
+    margin: 0;
+    font-size: 0.92rem;
+    line-height: 1.55;
+  }
+
+  .empty-state-create {
+    min-height: 46px;
+    margin-top: 6px;
+    padding: 11px 20px;
+    border: 0;
+    border-radius: 15px;
+    background: linear-gradient(135deg, #6558e9, #914ee0);
+    box-shadow: 0 8px 18px rgba(101, 79, 222, 0.24);
+    color: #fff;
+    font-size: 0.86rem;
+    font-weight: 750;
+  }
+
   .feed-message-card strong {
     color: #202a42;
   }
@@ -7725,17 +7830,17 @@ body[data-theme="light"] .private-call-controls button small {
 
   .dock-item {
     min-width: 0;
-    min-height: 50px;
+    min-height: 56px;
     flex: 1 1 0;
     gap: 3px;
     border-radius: 999px;
     color: #657087;
-    font-size: 0.58rem;
+    font-size: 0.7rem;
   }
 
   .dock-item svg {
-    width: 21px;
-    height: 21px;
+    width: 25px;
+    height: 25px;
     stroke-width: 1.8;
   }
 
@@ -7746,10 +7851,10 @@ body[data-theme="light"] .private-call-controls button small {
   }
 
   .dock-create {
-    width: 48px;
-    height: 48px;
-    min-height: 48px;
-    flex: 0 0 48px;
+    width: 54px;
+    height: 54px;
+    min-height: 54px;
+    flex: 0 0 54px;
     border-radius: 50%;
     background: linear-gradient(140deg, #5e56ee, #a143df);
     color: #fff;
@@ -7763,6 +7868,47 @@ body[data-theme="light"] .private-call-controls button small {
 
   .dock-create span {
     display: none;
+  }
+
+  .social-dialog-header h2,
+  .profile-modal-bar h2 {
+    font-size: 1.45rem;
+  }
+
+  .social-dialog-header {
+    min-height: 76px;
+    padding: 16px 18px;
+  }
+
+  .social-kicker {
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+  }
+
+  .notification-filter {
+    min-height: 38px;
+    padding: 8px 14px;
+    font-size: 0.76rem;
+  }
+
+  .settings-row {
+    min-height: 70px;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .settings-row strong {
+    font-size: 0.84rem;
+  }
+
+  .settings-row small {
+    font-size: 0.73rem;
+    line-height: 1.4;
+  }
+
+  .settings-unavailable,
+  .settings-row-action {
+    font-size: 0.68rem;
   }
 
   body[data-theme="dark"] .topbar {
@@ -7784,6 +7930,12 @@ body[data-theme="light"] .private-call-controls button small {
     color: #aaaab3;
   }
 
+  body[data-theme="dark"] .interest-discovery-actions .btn-outline {
+    border-color: #3a3743;
+    background: #27252e;
+    color: #d3baff;
+  }
+
   body[data-theme="dark"] .feed-message-card {
     border-color: #303138;
     background: #1b1c21;
@@ -7796,6 +7948,19 @@ body[data-theme="light"] .private-call-controls button small {
 
   body[data-theme="dark"] .feed-message-card p {
     color: #a4a5ad;
+  }
+
+  body[data-theme="dark"] .feed-message-card.empty-card {
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(116, 95, 235, 0.16), transparent 58%),
+      #1b1c21;
+  }
+
+  body[data-theme="dark"] .feed-message-card.empty-card .message-icon {
+    border-color: rgba(165, 143, 255, 0.28);
+    background: linear-gradient(145deg, #302844, #24263d);
+    color: #c4a8ff;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
   }
 
   body[data-theme="dark"] .app-dock {
@@ -7813,3 +7978,123 @@ body[data-theme="light"] .private-call-controls button small {
     color: #d3baff;
   }
 }
+
+  body[data-theme="light"] .social-dialog-header h2 {
+    color: #1e2943;
+  }
+
+  body[data-theme="light"] .notifications-dialog .social-header-actions .btn-outline {
+    border-color: #e5e1f1;
+    background: #f7f5ff;
+    color: #5e49bd;
+  }
+
+  body[data-theme="light"] .notifications-list > .social-empty {
+    display: grid;
+    min-height: 190px;
+    justify-items: center;
+    align-content: center;
+    gap: 14px;
+    margin: 10px 0 0;
+    padding: 22px;
+    border: 1px dashed #dfe2eb;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #fcfbff, #f8f9fd);
+    color: #65718a;
+    font-size: 0.9rem;
+    text-align: center;
+  }
+
+  body[data-theme="light"] .notifications-list > .social-empty::before {
+    display: grid;
+    width: 58px;
+    height: 58px;
+    place-items: center;
+    border-radius: 20px;
+    content: "";
+    background:
+      radial-gradient(circle at 50% 50%, #8a73df 0 6px, transparent 7px),
+      linear-gradient(145deg, #f3efff, #e8eaff);
+  }
+
+  body[data-theme="dark"] .notifications-list > .social-empty {
+    display: grid;
+    min-height: 190px;
+    justify-items: center;
+    align-content: center;
+    gap: 14px;
+    margin: 10px 0 0;
+    padding: 22px;
+    border: 1px dashed #373640;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #202027, #1a1b20);
+    color: #b7b7c1;
+    font-size: 0.9rem;
+    text-align: center;
+  }
+
+  body[data-theme="dark"] .notifications-list > .social-empty::before {
+    display: grid;
+    width: 58px;
+    height: 58px;
+    place-items: center;
+    border-radius: 20px;
+    content: "";
+    background:
+      radial-gradient(circle at 50% 50%, #bca3ff 0 6px, transparent 7px),
+      linear-gradient(145deg, #302844, #24263d);
+  }
+
+  @media (max-width: 760px) {
+    .conversation-sidebar-heading > .conversation-sidebar-tools {
+      display: flex;
+      width: auto;
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 7px;
+    }
+
+    .conversation-sidebar-tools #conversation-count {
+      display: grid;
+      min-width: 28px;
+      height: 28px;
+      place-items: center;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+    }
+
+    .messages-dialog .conversation-list > .social-empty {
+      display: grid;
+      min-height: 200px;
+      justify-items: center;
+      align-content: center;
+      gap: 14px;
+      padding: 24px;
+      font-size: 0.9rem;
+      text-align: center;
+    }
+
+    .messages-dialog .conversation-list > .social-empty::before {
+      display: block;
+      width: 60px;
+      height: 60px;
+      border: 1px solid rgba(112, 90, 207, 0.18);
+      border-radius: 21px;
+      content: "";
+    }
+
+    body[data-theme="light"] .messages-dialog .conversation-list > .social-empty::before {
+      background:
+        radial-gradient(circle at 50% 50%, #866fd8 0 6px, transparent 7px),
+        linear-gradient(145deg, #f3efff, #e8eaff);
+      box-shadow: 0 10px 24px rgba(98, 76, 195, 0.12);
+    }
+
+    body[data-theme="dark"] .messages-dialog .conversation-list > .social-empty::before {
+      background:
+        radial-gradient(circle at 50% 50%, #bca3ff 0 6px, transparent 7px),
+        linear-gradient(145deg, #302844, #24263d);
+    }
+  }

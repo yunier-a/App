@@ -766,7 +766,7 @@ function renderFeed() {
     ? "Guarda publicaciones interesantes para encontrarlas aquí."
     : state.circles.length
       ? "Cuando publiques, tus ideas aparecerán aquí."
-      : "No hay comunidades ni publicaciones de muestra. Crea la primera comunidad para empezar."}</p>
+      : "Todavía no hay publicaciones. Crea una comunidad para iniciar conversaciones y descubrir ideas."}</p>
           ${state.currentFeed !== "saved" && !state.circles.length
     ? '<button class="empty-state-create" type="button" data-create-community>Crear comunidad</button>'
     : ""}
