@@ -57,6 +57,7 @@ const state = {
   activeConversationId: null,
   activeConversationUpdatedAt: null,
   activeConversation: null,
+  conversationListFilter: "all",
   messagingPreferences: {
     allowFrom: "everyone",
     notificationsEnabled: true,
@@ -1714,18 +1715,19 @@ function renderConversationList(conversations) {
   }
 
   const query = document.getElementById("conversation-search-input").value.trim().toLocaleLowerCase();
-  const filteredConversations = conversations.filter((conversation) => {
+  const conversationsInSection = state.conversationListFilter === "restricted"
+    ? conversations.filter((conversation) => conversation.restricted)
+    : conversations;
+  const filteredConversations = conversationsInSection.filter((conversation) => {
     const title = conversation.isGroup
       ? conversation.title || (conversation.members || []).map((member) => member.displayName).join(", ")
       : conversation.otherUserName;
     return `${title} ${conversation.latestBody || ""}`.toLocaleLowerCase().includes(query);
   });
   if (filteredConversations.length === 0) {
-    list.innerHTML = '<p class="social-empty">No se encontraron conversaciones.</p>';
-    return;
-  }
-  if (filteredConversations.length === 0) {
-    list.innerHTML = '<p class="social-empty">No encontramos conversaciones con esa búsqueda.</p>';
+    list.innerHTML = state.conversationListFilter === "restricted"
+      ? '<p class="social-empty">No tienes solicitudes pendientes.</p>'
+      : '<p class="social-empty">No se encontraron conversaciones.</p>';
     return;
   }
 
@@ -1761,12 +1763,28 @@ function renderConversationList(conversations) {
       list.appendChild(button);
     });
   };
-  appendSection(mainConversations);
-  appendSection(restrictedConversations, "Solicitudes");
+  if (state.conversationListFilter === "restricted") {
+    appendSection(restrictedConversations);
+  } else {
+    appendSection(mainConversations);
+    appendSection(restrictedConversations, "Solicitudes");
+  }
 }
 
 document.getElementById("conversation-search-input").addEventListener("input", () => {
   renderConversationList(currentConversations);
+});
+
+document.querySelectorAll("[data-conversation-filter]").forEach((button) => {
+  button.onclick = () => {
+    state.conversationListFilter = button.dataset.conversationFilter;
+    document.querySelectorAll("[data-conversation-filter]").forEach((tab) => {
+      const active = tab === button;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-pressed", String(active));
+    });
+    renderConversationList(currentConversations);
+  };
 });
 
 async function loadConversations() {
@@ -1858,11 +1876,17 @@ async function selectConversation(conversation) {
   `;
   const actions = document.querySelector(".conversation-actions");
   actions.hidden = false;
-  document.getElementById("btn-toggle-mute-chat").textContent = conversation.muted ? "Activar sonido" : "Silenciar";
-  document.getElementById("btn-toggle-restrict-chat").textContent = conversation.restricted ? "Quitar restricción" : "Restringir";
+  const moreMenu = document.getElementById("conversation-more-menu");
+  moreMenu.hidden = true;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-toggle-mute-chat").innerHTML = conversation.muted
+    ? '<span aria-hidden="true">🔔</span> Activar notificaciones'
+    : '<span aria-hidden="true">🔕</span> Silenciar';
+  document.getElementById("btn-toggle-restrict-chat").innerHTML = conversation.restricted
+    ? '<span aria-hidden="true">↩</span> Quitar restricción'
+    : '<span aria-hidden="true">⏱</span> Restringir';
   document.getElementById("btn-block-chat").hidden = conversation.isGroup;
-  document.getElementById("btn-start-audio-call").hidden = conversation.isGroup;
-  document.getElementById("btn-start-video-call").hidden = conversation.isGroup;
+  document.getElementById("conversation-call-actions").hidden = conversation.isGroup;
   document.getElementById("message-form").hidden = false;
   await loadPinnedMessages(conversation.id);
   await loadMessages(conversation.id);
@@ -2107,16 +2131,32 @@ async function loadMessages(conversationId) {
   }
 }
 
-async function createGroupChat() {
-  const title = window.prompt("Nombre del grupo:");
-  if (!title?.trim()) return;
-  const names = window.prompt("Escribe los nombres de usuario, separados por comas:");
-  if (!names) return;
-  const memberNames = names.split(",").map((name) => name.trim()).filter(Boolean);
+function toggleGroupComposer(forceOpen) {
+  const panel = document.getElementById("create-group-panel");
+  const settings = document.getElementById("messaging-settings-panel");
+  const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : panel.hidden;
+  panel.hidden = !shouldOpen;
+  settings.hidden = true;
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-new-group").setAttribute("aria-expanded", String(shouldOpen));
+  if (shouldOpen) document.getElementById("group-title").focus();
+}
+
+async function createGroupChat(event) {
+  event.preventDefault();
+  const titleInput = document.getElementById("group-title");
+  const membersInput = document.getElementById("group-members");
+  const message = document.getElementById("group-create-message");
+  const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+  const title = titleInput.value.trim();
+  const memberNames = membersInput.value.split(",").map((name) => name.trim()).filter(Boolean);
+  message.textContent = "";
+  message.classList.remove("is-error");
+  submitButton.disabled = true;
   try {
     const group = await apiRequest("/api/conversations/groups", {
       method: "POST",
-      body: JSON.stringify({ title: title.trim(), memberNames }),
+      body: JSON.stringify({ title, memberNames }),
     });
     const conversations = await loadConversations();
     const created = conversations.find((item) => item.id === group.id) || {
@@ -2130,9 +2170,15 @@ async function createGroupChat() {
       muted: false,
       unreadCount: 0,
     };
+    titleInput.value = "";
+    membersInput.value = "";
+    toggleGroupComposer(false);
     await selectConversation(created);
   } catch (error) {
-    alert(`No se pudo crear el grupo: ${error.message}`);
+    message.textContent = error.message;
+    message.classList.add("is-error");
+  } finally {
+    submitButton.disabled = false;
   }
 }
 
@@ -2725,6 +2771,12 @@ authFormEl.onsubmit = async (event) => {
 document.getElementById("btn-messages").onclick = () => openMessages();
 function closeMessagesDialog() {
   messagesModalEl.classList.add("hidden");
+  document.getElementById("conversation-more-menu").hidden = true;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+  document.getElementById("messaging-settings-panel").hidden = true;
+  document.getElementById("create-group-panel").hidden = true;
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-new-group").setAttribute("aria-expanded", "false");
   window.clearInterval(typingPollingTimer);
   window.clearTimeout(typingUpdateTimer);
   window.clearTimeout(typingIdleTimer);
@@ -2741,7 +2793,41 @@ document.getElementById("btn-conversation-back").onclick = () => {
 messagesModalEl.addEventListener("click", (event) => {
   if (event.target === messagesModalEl) closeMessagesDialog();
 });
-document.getElementById("btn-new-group").onclick = createGroupChat;
+document.getElementById("btn-new-group").onclick = () => toggleGroupComposer();
+document.getElementById("btn-cancel-group").onclick = () => toggleGroupComposer(false);
+document.getElementById("create-group-form").onsubmit = createGroupChat;
+document.getElementById("btn-messaging-settings").onclick = () => {
+  const panel = document.getElementById("messaging-settings-panel");
+  const shouldOpen = panel.hidden;
+  panel.hidden = !shouldOpen;
+  document.getElementById("create-group-panel").hidden = true;
+  document.getElementById("btn-new-group").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", String(shouldOpen));
+};
+document.getElementById("btn-close-messaging-settings").onclick = () => {
+  document.getElementById("messaging-settings-panel").hidden = true;
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+};
+document.getElementById("btn-conversation-more").onclick = () => {
+  const menu = document.getElementById("conversation-more-menu");
+  menu.hidden = !menu.hidden;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", String(!menu.hidden));
+};
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!target.closest(".conversation-more-wrap")) {
+    document.getElementById("conversation-more-menu").hidden = true;
+    document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+  }
+  if (!target.closest("#messaging-settings-panel") && !target.closest("#btn-messaging-settings")) {
+    document.getElementById("messaging-settings-panel").hidden = true;
+    document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+  }
+  if (!target.closest("#create-group-panel") && !target.closest("#btn-new-group")) {
+    document.getElementById("create-group-panel").hidden = true;
+    document.getElementById("btn-new-group").setAttribute("aria-expanded", "false");
+  }
+});
 document.getElementById("btn-toggle-mute-chat").onclick = () => {
   if (state.activeConversation) {
     void updateConversationSettings({ muted: !state.activeConversation.muted });
