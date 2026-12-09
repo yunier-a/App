@@ -1675,7 +1675,10 @@ function showNewMessageNotifications(items) {
   }
 }
 
+let currentConversations = [];
+
 function renderConversationList(conversations) {
+  currentConversations = conversations;
   const list = document.getElementById("conversation-list");
   document.getElementById("conversation-count").textContent = String(conversations.length);
   list.replaceChildren();
@@ -1685,7 +1688,16 @@ function renderConversationList(conversations) {
     return;
   }
 
-  conversations.forEach((conversation) => {
+  const query = document.getElementById("conversation-search-input").value.trim().toLocaleLowerCase();
+  const filteredConversations = conversations.filter((conversation) =>
+    `${conversation.otherUserName} ${conversation.latestBody || ""}`.toLocaleLowerCase().includes(query)
+  );
+  if (filteredConversations.length === 0) {
+    list.innerHTML = '<p class="social-empty">No encontramos conversaciones con esa búsqueda.</p>';
+    return;
+  }
+
+  filteredConversations.forEach((conversation) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `conversation-item ${conversation.id === state.activeConversationId ? "active" : ""}`;
@@ -1701,6 +1713,10 @@ function renderConversationList(conversations) {
     list.appendChild(button);
   });
 }
+
+document.getElementById("conversation-search-input").addEventListener("input", () => {
+  renderConversationList(currentConversations);
+});
 
 async function loadConversations() {
   const conversations = await apiRequest("/api/conversations");
