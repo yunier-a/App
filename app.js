@@ -525,7 +525,7 @@ function renderStories() {
     </div>`;
   }).join("");
 
-  storiesListEl.innerHTML = `${ownTile}${otherTiles || `<p class="social-empty">Todavía no hay estados nuevos. Comparte el primero.</p>`}`;
+  storiesListEl.innerHTML = `${ownTile}${otherTiles}`;
 }
 
 let storyCreateReturnFocus = null;
@@ -3006,6 +3006,7 @@ authFormEl.onsubmit = async (event) => {
 document.getElementById("btn-messages").onclick = () => openMessages();
 function closeMessagesDialog() {
   messagesModalEl.classList.add("hidden");
+  setDockActive(state.currentFeed === "explore" ? "explore" : "home");
   document.getElementById("conversation-more-menu").hidden = true;
   document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
   document.getElementById("messaging-settings-panel").hidden = true;
@@ -3600,6 +3601,23 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   };
 });
 
+document.getElementById("btn-open-search").onclick = () => {
+  state.currentFeed = "explore";
+  state.searchQuery = "";
+  feedSearchEl.value = "";
+  document.querySelectorAll(".interest-chip").forEach((chip) => {
+    const selected = chip.dataset.interest === "";
+    chip.classList.toggle("is-active", selected);
+    chip.setAttribute("aria-pressed", String(selected));
+  });
+  updateTabUI();
+  renderCircles();
+  void loadThreads();
+  feedSearchEl.focus();
+};
+
+document.getElementById("btn-explore-communities").onclick = openCommunitiesModal;
+
 document.querySelectorAll(".interest-chip").forEach((button) => {
   button.addEventListener("click", async () => {
     document.querySelectorAll(".interest-chip").forEach((chip) => {
@@ -3631,6 +3649,8 @@ appDockEl?.addEventListener("click", (event) => {
     void loadThreads();
   } else if (action === "communities") {
     openCommunitiesModal();
+  } else if (action === "messages") {
+    void openMessages();
   } else if (action === "create") {
     openCreatePostModal(button);
   } else if (action === "notifications") {
@@ -3773,6 +3793,9 @@ storyCreateFormEl.addEventListener("submit", async (event) => {
 });
 
 const feedSearchEl = document.getElementById("feed-search");
+document.querySelector(".topbar-search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+});
 feedSearchEl.addEventListener("input", () => {
   state.searchQuery = feedSearchEl.value;
   const selectedChip = Array.from(document.querySelectorAll(".interest-chip"))

@@ -49,6 +49,12 @@
             <p>Conecta, comparte y disfruta</p>
           </div>
         </div>
+        <form class="topbar-search-form" role="search">
+          <label class="feed-search">
+            <span aria-hidden="true">⌕</span>
+            <input id="feed-search" type="search" placeholder="Buscar temas, creadores y publicaciones..." aria-label="Buscar temas, creadores y publicaciones" />
+          </label>
+        </form>
         <div class="feed-tabs">
           <button class="tab-btn active" type="button" data-feed="circle">Para ti</button>
           <button class="tab-btn" type="button" data-feed="saved">Guardados</button>
@@ -64,8 +70,11 @@
           <button id="btn-moderation" class="toolbar-action" type="button" aria-label="Abrir moderación" hidden>
             <span aria-hidden="true">⚑</span><span>Moderación</span>
           </button>
+          <button id="btn-open-search" class="toolbar-action header-search-action" type="button" aria-label="Buscar temas y publicaciones">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
+          </button>
           <button id="btn-notifications" class="toolbar-action" type="button" aria-label="Abrir notificaciones">
-            <span aria-hidden="true">♢</span><span>Alertas</span><span id="notifications-badge" class="toolbar-badge" hidden>0</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg><span>Alertas</span><span id="notifications-badge" class="toolbar-badge" hidden>0</span>
           </button>
           <button id="btn-live" class="toolbar-action live-toolbar-action" type="button" aria-label="Abrir directos en vivo">
             <span class="live-indicator" aria-hidden="true"></span><span>En vivo</span>
@@ -127,7 +136,10 @@
             <p class="feed-kicker">DESCUBRE TU PRÓXIMA IDEA</p>
             <h2 id="interest-discovery-title">Explora por intereses</h2>
           </div>
-          <span class="interest-discovery-note">Conversaciones de toda la comunidad</span>
+          <div class="interest-discovery-actions">
+            <span class="interest-discovery-note">Conversaciones de toda la comunidad</span>
+            <button id="btn-explore-communities" class="btn-outline" type="button">Comunidades</button>
+          </div>
         </div>
         <div class="interest-chips" role="group" aria-label="Filtrar publicaciones por interés">
           <button class="interest-chip is-active" type="button" data-interest="" aria-pressed="true">✦ Todo</button>
@@ -199,11 +211,6 @@
             <p id="feed-summary" class="feed-summary">Ideas y momentos de la comunidad.</p>
           </div>
           <div class="feed-tools">
-            <label class="feed-search">
-              <span aria-hidden="true">⌕</span>
-              <input id="feed-search" type="search" placeholder="Buscar en los hilos..." aria-label="Buscar en los hilos" />
-              <kbd>/</kbd>
-            </label>
             <label class="visually-hidden" for="feed-format-filter">Filtrar por formato</label>
             <select id="feed-format-filter" class="feed-format-filter">
               <option value="all">Todos los formatos</option>
@@ -260,9 +267,9 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       <span>Crear</span>
     </button>
-    <button class="dock-item" type="button" data-dock-action="communities" aria-label="Abrir comunidades">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3 20v-1.2A4.8 4.8 0 0 1 7.8 14h2.4a4.8 4.8 0 0 1 4.8 4.8V20M16 5.2a3.1 3.1 0 0 1 0 5.9M17.3 14.2a4.6 4.6 0 0 1 3.7 4.5V20" /></svg>
-      <span>Comunidades</span>
+    <button class="dock-item" type="button" data-dock-action="messages" aria-label="Abrir mensajes">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A3.5 3.5 0 0 1 7.5 2h10A3.5 3.5 0 0 1 21 5.5v7a3.5 3.5 0 0 1-3.5 3.5H11l-5.5 4v-4.1A3.5 3.5 0 0 1 4 12.5z" /><path d="M8 8h9M8 11h6" /></svg>
+      <span>Mensajes</span>
     </button>
     <button class="dock-item" type="button" data-dock-action="profile">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
