@@ -69,6 +69,34 @@
           <button id="btn-live" class="toolbar-action live-toolbar-action" type="button" aria-label="Abrir directos en vivo">
             <span class="live-indicator" aria-hidden="true"></span><span>En vivo</span>
           </button>
+          <div class="theme-picker-wrap">
+            <button id="btn-theme-presets" class="toolbar-action theme-presets" type="button" aria-label="Elegir tema visual" aria-expanded="false" aria-controls="theme-palette-menu">
+              <span aria-hidden="true">◉</span><span>Temas</span>
+            </button>
+            <section id="theme-palette-menu" class="theme-palette-menu" role="dialog" aria-label="Elige la apariencia" hidden>
+              <div class="theme-palette-heading">
+                <strong>Personaliza Nexa</strong>
+                <span>Elige tu color y estilo</span>
+              </div>
+              <div class="theme-palette-options" role="group" aria-label="Temas disponibles">
+                <button class="theme-palette-option" type="button" data-skin="aurora" aria-pressed="true">
+                  <span class="theme-swatch swatch-aurora" aria-hidden="true"></span><span><strong>Aurora</strong><small>Azul y violeta</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="ocean" aria-pressed="false">
+                  <span class="theme-swatch swatch-ocean" aria-hidden="true"></span><span><strong>Océano</strong><small>Turquesa y azul</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="sunset" aria-pressed="false">
+                  <span class="theme-swatch swatch-sunset" aria-hidden="true"></span><span><strong>Atardecer</strong><small>Coral y cálido</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="forest" aria-pressed="false">
+                  <span class="theme-swatch swatch-forest" aria-hidden="true"></span><span><strong>Bosque</strong><small>Verde y natural</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="mono" aria-pressed="false">
+                  <span class="theme-swatch swatch-mono" aria-hidden="true"></span><span><strong>Minimal</strong><small>Neutro y sereno</small></span>
+                </button>
+              </div>
+            </section>
+          </div>
           <button id="btn-theme-toggle" class="toolbar-action theme-toggle" type="button" aria-label="Cambiar a modo oscuro" title="Cambiar a modo oscuro" aria-pressed="false">
             <span class="theme-toggle-icon" aria-hidden="true">☾</span><span>Tema</span>
           </button>
@@ -257,10 +285,10 @@
 
         <div class="attachment-row">
           <label class="upload-button">
-            <input id="thread-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+            <input id="thread-files" class="upload-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime" />
             <span aria-hidden="true">＋</span> Adjuntar fotos o video
           </label>
-          <p id="thread-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+          <p id="thread-files-help" class="upload-help">JPG, PNG, WEBP, GIF, AVIF, MP4, WEBM o MOV · hasta 50 MB</p>
         </div>
         <div id="thread-file-selection" class="media-selection" aria-live="polite" hidden></div>
 
@@ -337,10 +365,10 @@
 
       <div class="attachment-row">
         <label class="upload-button">
-          <input id="reply-files" class="upload-input" type="file" accept="video/mp4,video/webm,video/quicktime" />
+          <input id="reply-files" class="upload-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime" />
           <span aria-hidden="true">＋</span> Adjuntar fotos o video
         </label>
-        <p id="reply-files-help" class="upload-help">MP4, WEBM o MOV · hasta 50 MB</p>
+        <p id="reply-files-help" class="upload-help">JPG, PNG, WEBP, GIF, AVIF, MP4, WEBM o MOV · hasta 50 MB</p>
       </div>
       <div id="reply-file-selection" class="media-selection" aria-live="polite" hidden></div>
 
@@ -359,8 +387,48 @@
       <div class="messages-layout">
         <aside class="conversation-sidebar">
           <div class="conversation-sidebar-heading">
-            <div><strong>Tus conversaciones</strong><span>Mensajes privados de Nexa</span></div>
-            <span id="conversation-count">0</span>
+            <div><strong>Chats</strong><span>Tus conversaciones privadas</span></div>
+            <div class="conversation-sidebar-tools">
+              <span id="conversation-count">0</span>
+              <button id="btn-new-group" class="sidebar-action-icon" type="button" aria-label="Crear grupo" aria-controls="create-group-panel" aria-expanded="false" title="Crear grupo">＋</button>
+              <button id="btn-messaging-settings" class="sidebar-action-icon" type="button" aria-label="Ajustes de mensajes" aria-controls="messaging-settings-panel" aria-expanded="false" title="Ajustes de mensajes">⚙</button>
+            </div>
+          </div>
+          <div id="messaging-settings-panel" class="messaging-floating-panel" hidden>
+            <div class="messaging-panel-heading">
+              <div><strong>Ajustes de mensajes</strong><small>Controla quién puede escribirte y tus avisos.</small></div>
+              <button id="btn-close-messaging-settings" class="sidebar-action-icon" type="button" aria-label="Cerrar ajustes">✕</button>
+            </div>
+            <label for="message-permission-select">Quién puede escribirte</label>
+            <select id="message-permission-select">
+              <option value="everyone">Cualquier cuenta</option>
+              <option value="followed">Cuentas que sigo</option>
+              <option value="friends">Amistades</option>
+            </select>
+            <label class="messaging-toggle"><input id="message-notifications-toggle" type="checkbox" checked /> Notificaciones de mensajes</label>
+            <label class="messaging-toggle"><input id="message-sound-toggle" type="checkbox" checked /> Sonido de mensajes</label>
+          </div>
+          <div id="create-group-panel" class="messaging-floating-panel create-group-panel" hidden>
+            <form id="create-group-form">
+              <div class="messaging-panel-heading">
+                <div><strong>Nuevo grupo</strong><small>Invita al menos a dos personas.</small></div>
+                <button id="btn-cancel-group" class="sidebar-action-icon" type="button" aria-label="Cerrar creación de grupo">✕</button>
+              </div>
+              <label for="group-title">Nombre del grupo</label>
+              <input id="group-title" type="text" maxlength="60" placeholder="Ej. Equipo de diseño" required />
+              <label for="group-members">Personas</label>
+              <textarea id="group-members" rows="3" placeholder="Nombres exactos separados por comas" required></textarea>
+              <p id="group-create-message" class="group-create-message" role="status" aria-live="polite"></p>
+              <button class="btn-primary group-create-submit" type="submit">Crear grupo</button>
+            </form>
+          </div>
+          <label class="conversation-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
+            <input id="conversation-search-input" type="search" placeholder="Buscar en mensajes" aria-label="Buscar conversaciones" autocomplete="off" />
+          </label>
+          <div class="conversation-list-toolbar" role="group" aria-label="Filtrar conversaciones">
+            <button class="conversation-filter-tab is-active" type="button" data-conversation-filter="all" aria-pressed="true">Todos</button>
+            <button class="conversation-filter-tab" type="button" data-conversation-filter="restricted" aria-pressed="false">Solicitudes</button>
           </div>
           <div id="conversation-list" class="conversation-list">
             <p class="social-empty">Inicia una conversación desde el perfil de alguien.</p>
@@ -373,18 +441,63 @@
               <span class="conversation-empty-avatar" aria-hidden="true">✦</span>
               <div><strong>Elige una conversación</strong><small>Tus mensajes aparecerán aquí.</small></div>
             </div>
+            <div class="conversation-actions" hidden>
+              <div id="conversation-call-actions" class="conversation-call-actions">
+                <button id="btn-start-audio-call" class="conversation-icon-action" type="button" aria-label="Iniciar llamada de voz" title="Llamada de voz">☎</button>
+                <button id="btn-start-video-call" class="conversation-icon-action" type="button" aria-label="Iniciar videollamada" title="Videollamada">▣</button>
+              </div>
+              <div class="conversation-more-wrap">
+                <button id="btn-conversation-more" class="conversation-icon-action" type="button" aria-label="Más opciones del chat" aria-controls="conversation-more-menu" aria-expanded="false" title="Más opciones">•••</button>
+                <div id="conversation-more-menu" class="conversation-more-menu" hidden>
+                  <button id="btn-toggle-mute-chat" type="button"><span aria-hidden="true">🔕</span> Silenciar</button>
+                  <button id="btn-toggle-restrict-chat" type="button"><span aria-hidden="true">⏱</span> Restringir</button>
+                  <button id="btn-block-chat" type="button"><span aria-hidden="true">⊘</span> Bloquear</button>
+                  <hr />
+                  <button id="btn-delete-chat" class="is-danger" type="button"><span aria-hidden="true">⌫</span> Eliminar chat</button>
+                </div>
+              </div>
+            </div>
           </div>
+          <div id="pinned-messages" class="pinned-messages" hidden></div>
+          <p id="conversation-typing" class="conversation-typing" role="status" aria-live="polite" hidden></p>
           <div id="messages-list" class="messages-list">
             <p class="social-empty">Tus mensajes aparecerán aquí.</p>
           </div>
           <form id="message-form" class="message-form" hidden>
             <label class="visually-hidden" for="message-body">Escribe un mensaje</label>
-            <textarea id="message-body" maxlength="2000" rows="2" placeholder="Escribe un mensaje..." required></textarea>
-            <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje">
-              <span aria-hidden="true">➤</span>
-            </button>
+            <textarea id="message-body" maxlength="2000" rows="2" placeholder="Escribe un mensaje..." autocomplete="off"></textarea>
+            <div class="message-composer-tools">
+              <label class="message-tool-button" for="message-media-input" aria-label="Adjuntar foto, video o archivo" title="Adjuntar archivo">＋</label>
+              <input id="message-media-input" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,audio/webm,audio/ogg,audio/mpeg,audio/mp4,audio/wav,application/pdf,text/plain,text/csv,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple />
+              <button id="btn-message-emoji" class="message-tool-button" type="button" aria-label="Elegir emoji" title="Emoji">☺</button>
+              <button id="btn-message-contact" class="message-tool-button" type="button" aria-label="Compartir contacto" title="Compartir contacto">♙</button>
+              <button id="btn-message-audio" class="message-tool-button" type="button" aria-label="Grabar mensaje de voz" title="Grabar mensaje de voz">🎙</button>
+              <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje" title="Enviar"><span aria-hidden="true">➤</span></button>
+            </div>
+            <div id="message-emoji-picker" class="message-emoji-picker" role="group" aria-label="Emojis" hidden></div>
+            <div id="message-attachment-preview" class="message-attachment-preview" aria-live="polite" hidden></div>
           </form>
         </section>
+      </div>
+    </section>
+  </div>
+
+  <div id="private-call-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="private-call-title">
+    <section class="private-call-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">LLAMADA PRIVADA</p><h2 id="private-call-title">Conectando…</h2></div>
+        <button id="btn-close-private-call" class="btn-icon" type="button" aria-label="Cerrar llamada">✕</button>
+      </header>
+      <div id="private-call-stage" class="private-call-stage">
+        <video id="private-call-remote-video" autoplay playsinline></video>
+        <video id="private-call-local-video" autoplay muted playsinline></video>
+        <div id="private-call-audio" class="private-call-audio" aria-hidden="true"></div>
+        <p id="private-call-status" role="status">Llamando…</p>
+      </div>
+      <div class="private-call-controls">
+        <button id="btn-private-call-mute" type="button">Silenciar micrófono</button>
+        <button id="btn-private-call-camera" type="button">Apagar cámara</button>
+        <button id="btn-private-call-end" class="btn-danger" type="button">Finalizar llamada</button>
       </div>
     </section>
   </div>

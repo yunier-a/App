@@ -4,10 +4,7 @@ const API_BASE_URL =
   window.API_BASE_URL ||
   (window.location.hostname === "app-assets.androidplatform.net" || window.location.protocol === "file:"
     ? DEFAULT_API_BASE_URL
-    : (window.location.protocol === "http:" || window.location.protocol === "https:") &&
-      window.location.hostname !== "localhost" &&
-      window.location.hostname !== "127.0.0.1" &&
-      window.location.hostname !== "10.0.2.2"
+    : (window.location.protocol === "http:" || window.location.protocol === "https:")
       ? ""
       : DEFAULT_API_BASE_URL);
 window.API_BASE_URL = API_BASE_URL;
@@ -59,6 +56,14 @@ const state = {
   authMode: "login",
   activeConversationId: null,
   activeConversationUpdatedAt: null,
+  activeConversation: null,
+  conversationListFilter: "all",
+  messagingPreferences: {
+    allowFrom: "everyone",
+    notificationsEnabled: true,
+    soundEnabled: true,
+  },
+  privateCallsEnabled: false,
   activeReport: null,
   seenMessageNotificationIds: new Set(),
   messageNotificationOwnerId: null,
@@ -1668,7 +1673,10 @@ function showNewMessageNotifications(items) {
     state.seenMessageNotificationIds.add(notification.id);
     const viewingConversation = !messagesModalEl.classList.contains("hidden") &&
       notification.payload?.conversationId === state.activeConversationId;
-    if (!notification.readAt && !viewingConversation) showIncomingMessageToast(notification);
+    if (!notification.readAt && !viewingConversation && state.messagingPreferences.notificationsEnabled) {
+      playMessageNotificationSound();
+      showIncomingMessageToast(notification);
+    }
   });
 
   if (state.seenMessageNotificationIds.size > 200) {
@@ -1678,7 +1686,25 @@ function showNewMessageNotifications(items) {
   }
 }
 
+let currentConversations = [];
+let typingPollingTimer = null;
+let typingUpdateTimer = null;
+let typingIdleTimer = null;
+let voiceRecorder = null;
+let voiceRecorderChunks = [];
+let discardVoiceRecording = false;
+let isCurrentlyTyping = false;
+let privateCallRoom = null;
+let privateCallId = null;
+let privateCallStatusTimer = null;
+let privateCallIncomingTimer = null;
+let incomingCallIds = new Set();
+let privateCallMicEnabled = true;
+let privateCallCameraEnabled = true;
+let isEndingPrivateCall = false;
+
 function renderConversationList(conversations) {
+  currentConversations = conversations;
   const list = document.getElementById("conversation-list");
   document.getElementById("conversation-count").textContent = String(conversations.length);
   list.replaceChildren();
@@ -1688,28 +1714,92 @@ function renderConversationList(conversations) {
     return;
   }
 
-  conversations.forEach((conversation) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `conversation-item ${conversation.id === state.activeConversationId ? "active" : ""}`;
-    button.innerHTML = `
-      <span class="conversation-avatar">${escapeHTML(getProfileInitials(conversation.otherUserName))}</span>
-      <span class="conversation-copy">
-        <strong>${escapeHTML(conversation.otherUserName)}</strong>
-        <small>${escapeHTML(conversation.latestBody || "Empieza la conversación")}</small>
-      </span>
-      ${conversation.unreadCount ? `<span class="conversation-unread">${conversation.unreadCount}</span>` : ""}
-    `;
-    button.onclick = () => selectConversation(conversation);
-    list.appendChild(button);
+  const query = document.getElementById("conversation-search-input").value.trim().toLocaleLowerCase();
+  const conversationsInSection = state.conversationListFilter === "restricted"
+    ? conversations.filter((conversation) => conversation.restricted)
+    : conversations;
+  const filteredConversations = conversationsInSection.filter((conversation) => {
+    const title = conversation.isGroup
+      ? conversation.title || (conversation.members || []).map((member) => member.displayName).join(", ")
+      : conversation.otherUserName;
+    return `${title} ${conversation.latestBody || ""}`.toLocaleLowerCase().includes(query);
   });
+  if (filteredConversations.length === 0) {
+    list.innerHTML = state.conversationListFilter === "restricted"
+      ? '<p class="social-empty">No tienes solicitudes pendientes.</p>'
+      : '<p class="social-empty">No se encontraron conversaciones.</p>';
+    return;
+  }
+
+  const mainConversations = filteredConversations.filter((conversation) => !conversation.restricted);
+  const restrictedConversations = filteredConversations.filter((conversation) => conversation.restricted);
+
+  const appendSection = (items, title = "") => {
+    if (items.length === 0) return;
+    if (title) {
+      const heading = document.createElement("p");
+      heading.className = "conversation-list-section-title";
+      heading.textContent = title;
+      list.appendChild(heading);
+    }
+
+    items.forEach((conversation) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `conversation-item ${conversation.id === state.activeConversationId ? "active" : ""}`;
+      const title = conversation.isGroup
+        ? conversation.title || (conversation.members || []).map((member) => member.displayName).join(", ")
+        : conversation.otherUserName;
+      button.innerHTML = `
+        <span class="conversation-avatar">${escapeHTML(getProfileInitials(title))}</span>
+        <span class="conversation-copy">
+          <strong>${escapeHTML(title)}</strong>
+          <small>${escapeHTML(conversation.latestBody || (conversation.isGroup ? "Grupo creado" : "Empieza la conversación"))}</small>
+        </span>
+        ${conversation.muted ? '<span class="conversation-muted" aria-label="Silenciado">🔕</span>' : ""}
+        ${conversation.unreadCount ? `<span class="conversation-unread">${conversation.unreadCount}</span>` : ""}
+      `;
+      button.onclick = () => selectConversation(conversation);
+      list.appendChild(button);
+    });
+  };
+  if (state.conversationListFilter === "restricted") {
+    appendSection(restrictedConversations);
+  } else {
+    appendSection(mainConversations);
+    appendSection(restrictedConversations, "Solicitudes");
+  }
 }
+
+document.getElementById("conversation-search-input").addEventListener("input", () => {
+  renderConversationList(currentConversations);
+});
+
+document.querySelectorAll("[data-conversation-filter]").forEach((button) => {
+  button.onclick = () => {
+    state.conversationListFilter = button.dataset.conversationFilter;
+    document.querySelectorAll("[data-conversation-filter]").forEach((tab) => {
+      const active = tab === button;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-pressed", String(active));
+    });
+    renderConversationList(currentConversations);
+  };
+});
 
 async function loadConversations() {
   const conversations = await apiRequest("/api/conversations");
   updateMessagesBadge(countUnreadMessages(conversations));
   renderConversationList(conversations);
   return conversations;
+}
+
+async function loadMessagingPreferences() {
+  const preferences = await apiRequest("/api/messaging/preferences");
+  state.messagingPreferences = preferences;
+  document.getElementById("message-permission-select").value = preferences.allowFrom;
+  document.getElementById("message-notifications-toggle").checked = preferences.notificationsEnabled;
+  document.getElementById("message-sound-toggle").checked = preferences.soundEnabled;
 }
 
 let messagingSyncToken = 0;
@@ -1735,6 +1825,7 @@ async function syncMessageInbox() {
   renderConversationList(conversations);
   if (!hasNewerMessages) {
     if (active) state.activeConversationUpdatedAt = active.updatedAt || null;
+    if (active) await loadMessages(active.id);
     return;
   }
 
@@ -1762,15 +1853,44 @@ async function syncMessageInbox() {
 
 async function selectConversation(conversation) {
   messagingSyncToken += 1;
+  if (voiceRecorder?.state === "recording") {
+    discardVoiceRecording = true;
+    voiceRecorder.stop();
+  }
+  if (state.activeConversationId && isCurrentlyTyping) {
+    await setTypingStatus(false);
+  }
+  isCurrentlyTyping = false;
+  window.clearTimeout(typingUpdateTimer);
+  window.clearTimeout(typingIdleTimer);
   state.activeConversationId = conversation.id;
+  state.activeConversation = conversation;
   state.activeConversationUpdatedAt = conversation.updatedAt || null;
   messagesDialogEl.classList.add("has-active-conversation");
+  const title = conversation.isGroup
+    ? conversation.title || (conversation.members || []).map((member) => member.displayName).join(", ")
+    : conversation.otherUserName;
   conversationHeadingContentEl.innerHTML = `
-    <span class="conversation-avatar">${escapeHTML(getProfileInitials(conversation.otherUserName))}</span>
-    <div><strong>${escapeHTML(conversation.otherUserName)}</strong><small>Conversación privada</small></div>
+    <span class="conversation-avatar">${escapeHTML(getProfileInitials(title))}</span>
+    <div><strong>${escapeHTML(title)}</strong><small>${conversation.isGroup ? `${(conversation.members || []).length} integrantes` : "Conversación privada"}</small></div>
   `;
+  const actions = document.querySelector(".conversation-actions");
+  actions.hidden = false;
+  const moreMenu = document.getElementById("conversation-more-menu");
+  moreMenu.hidden = true;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-toggle-mute-chat").innerHTML = conversation.muted
+    ? '<span aria-hidden="true">🔔</span> Activar notificaciones'
+    : '<span aria-hidden="true">🔕</span> Silenciar';
+  document.getElementById("btn-toggle-restrict-chat").innerHTML = conversation.restricted
+    ? '<span aria-hidden="true">↩</span> Quitar restricción'
+    : '<span aria-hidden="true">⏱</span> Restringir';
+  document.getElementById("btn-block-chat").hidden = conversation.isGroup;
+  document.getElementById("conversation-call-actions").hidden = conversation.isGroup;
   document.getElementById("message-form").hidden = false;
+  await loadPinnedMessages(conversation.id);
   await loadMessages(conversation.id);
+  startTypingPolling(conversation.id);
   const conversations = await loadConversations();
   const active = conversations.find((item) => item.id === conversation.id);
   if (active) state.activeConversationUpdatedAt = active.updatedAt || null;
@@ -1782,6 +1902,148 @@ async function selectConversation(conversation) {
     await loadNotifications(false);
   } catch (error) {
     console.error("No se pudieron actualizar las notificaciones de mensajes:", error);
+  }
+}
+
+function getSafeChatMediaURL(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const url = new URL(value, window.location.origin);
+    return url.protocol === "https:" || url.origin === window.location.origin ? url.href : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function renderChatMedia(items) {
+  return (items || []).map((item) => {
+    const url = getSafeChatMediaURL(item.url);
+    if (!url) return "";
+    const safeURL = escapeHTML(url);
+    const mediaType = escapeHTML(item.mediaType || "");
+    const filename = escapeHTML(item.originalName || "Archivo adjunto");
+    if (item.mediaType?.startsWith("image/")) {
+      return `<a class="chat-media-link" href="${safeURL}" target="_blank" rel="noopener noreferrer"><img class="chat-image" src="${safeURL}" alt="${filename}" loading="lazy" /></a>`;
+    }
+    if (item.mediaType?.startsWith("video/")) {
+      return `<video class="chat-video" controls playsinline preload="metadata"><source src="${safeURL}" type="${mediaType}">No se puede reproducir este video.</video>`;
+    }
+    if (item.mediaType?.startsWith("audio/")) {
+      return `<audio class="chat-audio" controls preload="metadata"><source src="${safeURL}" type="${mediaType}">No se puede reproducir este audio.</audio>`;
+    }
+    return `<a class="chat-file-link" href="${safeURL}" target="_blank" rel="noopener noreferrer" download="${filename}">📎 ${filename}</a>`;
+  }).join("");
+}
+
+function linkifyChatText(value) {
+  const escaped = escapeHTML(value);
+  return escaped.replace(/https?:\/\/[^\s<]+/gi, (url) =>
+    `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`
+  );
+}
+
+async function loadPinnedMessages(conversationId) {
+  const container = document.getElementById("pinned-messages");
+  try {
+    const pins = await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}/pins`);
+    container.hidden = pins.length === 0;
+    container.innerHTML = pins.map((pin) => `
+      <button class="pinned-message-jump" type="button" data-pinned-message="${escapeHTML(pin.id)}">
+        📌 ${escapeHTML(pin.senderName)}: ${escapeHTML(pin.body || pin.mediaItems?.[0]?.originalName || "Archivo adjunto")}
+      </button>
+      <button class="pinned-message-remove" type="button" data-unpin-message="${escapeHTML(pin.id)}" aria-label="Desfijar mensaje">✕</button>
+    `).join("");
+    container.querySelectorAll(".pinned-message-jump").forEach((button) => {
+      button.onclick = () => document.getElementById(`message-${button.dataset.pinnedMessage}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+    container.querySelectorAll(".pinned-message-remove").forEach((button) => {
+      button.onclick = () => void unpinMessage(button.dataset.unpinMessage);
+    });
+  } catch (error) {
+    console.error("No se pudieron cargar los mensajes fijados:", error);
+    container.hidden = false;
+    container.textContent = "No se pudieron cargar los mensajes fijados.";
+  }
+}
+
+async function pinMessage(messageId) {
+  try {
+    await apiRequest(`/api/conversations/${encodeURIComponent(state.activeConversationId)}/pins`, {
+      method: "POST",
+      body: JSON.stringify({ messageId }),
+    });
+    await loadMessages(state.activeConversationId);
+    await loadPinnedMessages(state.activeConversationId);
+  } catch (error) {
+    alert(`No se pudo fijar el mensaje: ${error.message}`);
+  }
+}
+
+async function unpinMessage(messageId) {
+  try {
+    await apiRequest(
+      `/api/conversations/${encodeURIComponent(state.activeConversationId)}/pins/${encodeURIComponent(messageId)}`,
+      { method: "DELETE" }
+    );
+    await loadMessages(state.activeConversationId);
+    await loadPinnedMessages(state.activeConversationId);
+  } catch (error) {
+    alert(`No se pudo desfijar el mensaje: ${error.message}`);
+  }
+}
+
+async function toggleMessageReaction(messageId, emoji) {
+  try {
+    await apiRequest(
+      `/api/conversations/${encodeURIComponent(state.activeConversationId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+      { method: "POST", body: JSON.stringify({ emoji }) }
+    );
+    await loadMessages(state.activeConversationId);
+  } catch (error) {
+    alert(`No se pudo guardar la reacción: ${error.message}`);
+  }
+}
+
+async function loadTypingStatus(conversationId) {
+  try {
+    const result = await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}/typing`);
+    const indicator = document.getElementById("conversation-typing");
+    indicator.hidden = result.users.length === 0;
+    indicator.textContent = result.users.length > 0
+      ? `${result.users.join(", ")} ${result.users.length === 1 ? "está" : "están"} escribiendo…`
+      : "";
+  } catch (error) {
+    console.error("No se pudo actualizar el indicador de escritura:", error);
+  }
+}
+
+function startTypingPolling(conversationId) {
+  window.clearInterval(typingPollingTimer);
+  typingPollingTimer = window.setInterval(() => {
+    if (state.activeConversationId !== conversationId ||
+        messagesModalEl.classList.contains("hidden") ||
+        document.visibilityState === "hidden") return;
+    if (isCurrentlyTyping && document.getElementById("message-body").value.trim()) {
+      void setTypingStatus(true, true);
+    }
+    void loadTypingStatus(conversationId);
+  }, 1800);
+}
+
+async function setTypingStatus(typing, refresh = false) {
+  const conversationId = state.activeConversationId;
+  if (!conversationId || (isCurrentlyTyping === typing && !refresh)) return;
+  isCurrentlyTyping = typing;
+  try {
+    await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}/typing`, {
+      method: "POST",
+      body: JSON.stringify({ typing }),
+    });
+  } catch (error) {
+    console.error("No se pudo actualizar el estado de escritura:", error);
   }
 }
 
@@ -1797,6 +2059,7 @@ async function loadMessages(conversationId) {
     const messages = await apiRequest(
       `/api/conversations/${encodeURIComponent(conversationId)}/messages`
     );
+    if (state.activeConversationId !== conversationId) return;
     if (messages.length === 0) {
       messagesList.innerHTML = '<p class="social-empty">Saluda y empieza la conversación.</p>';
       return;
@@ -1809,10 +2072,28 @@ async function loadMessages(conversationId) {
         hour: "2-digit",
         minute: "2-digit",
       });
+      const receipt = message.isMine
+        ? message.readBy?.length
+          ? state.activeConversation?.isGroup
+            ? `Leído por ${message.readBy.length}`
+            : "Leído"
+          : "Enviado"
+        : "";
+      const reactions = (message.reactions || []).map((reaction) =>
+        `<button class="message-reaction ${reaction.reactedByMe ? "is-selected" : ""}" type="button" data-reaction-message="${escapeHTML(message.id)}" data-reaction-emoji="${escapeHTML(reaction.emoji)}">${escapeHTML(reaction.emoji)} ${reaction.count}</button>`
+      ).join("");
       return `
-        <article class="message-bubble ${message.isMine ? "mine" : ""}">
-          <p>${escapeHTML(message.body)}</p>
-          <small>${message.isMine ? "Tú" : escapeHTML(message.senderName)} · ${escapeHTML(time)}</small>
+        <article id="message-${escapeHTML(message.id)}" class="message-bubble ${message.isMine ? "mine" : ""}">
+          ${message.body ? `<p>${linkifyChatText(message.body)}</p>` : ""}
+          ${message.sharedContact ? `<div class="shared-contact-card"><span aria-hidden="true">♙</span><button class="shared-contact-link" type="button" data-shared-contact="${escapeHTML(message.sharedContact.displayName)}">${escapeHTML(message.sharedContact.displayName)}</button><small>Contacto de Nexa</small></div>` : ""}
+          ${renderChatMedia(message.mediaItems)}
+          <small>${message.isMine ? "Tú" : escapeHTML(message.senderName)} · ${escapeHTML(time)}${receipt ? ` · ${escapeHTML(receipt)}` : ""}</small>
+          <div class="message-actions">
+            ${message.pinned ? '<span class="message-pinned-indicator">📌 Fijado</span>' : `<button class="message-pin-button" type="button" data-pin-message="${escapeHTML(message.id)}">📌 Fijar</button>`}
+            <button class="message-like-button" type="button" data-reaction-message="${escapeHTML(message.id)}" data-reaction-emoji="❤️" aria-label="Dar me gusta al mensaje">♡</button>
+            <button class="message-react-button" type="button" data-reaction-menu="${escapeHTML(message.id)}" aria-label="Reaccionar con emoji">☺</button>
+          </div>
+          <div class="message-reactions">${reactions}</div>
           ${message.isMine ? "" : `<button class="report-inline btn-message-report" type="button" data-report-id="${escapeHTML(message.id)}">Reportar mensaje</button>`}
         </article>
       `;
@@ -1820,9 +2101,320 @@ async function loadMessages(conversationId) {
     messagesList.querySelectorAll(".btn-message-report").forEach((button) => {
       button.onclick = () => openReportForm("message", button.dataset.reportId, "este mensaje");
     });
+    messagesList.querySelectorAll("[data-shared-contact]").forEach((button) => {
+      button.onclick = () => void openProfile(button.dataset.sharedContact);
+    });
+    messagesList.querySelectorAll("[data-pin-message]").forEach((button) => {
+      button.onclick = () => void pinMessage(button.dataset.pinMessage);
+    });
+    messagesList.querySelectorAll("[data-reaction-message]").forEach((button) => {
+      button.onclick = () => void toggleMessageReaction(
+        button.dataset.reactionMessage,
+        button.dataset.reactionEmoji
+      );
+    });
+    messagesList.querySelectorAll("[data-reaction-menu]").forEach((button) => {
+      button.onclick = () => {
+        const picker = document.getElementById("message-emoji-picker");
+        picker.dataset.messageId = button.dataset.reactionMenu;
+        picker.hidden = !picker.hidden;
+        picker.focus();
+      };
+    });
+    document.getElementById("message-emoji-picker").innerHTML =
+      ["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) =>
+        `<button type="button" class="message-emoji-option" data-emoji="${emoji}">${emoji}</button>`
+      ).join("");
     messagesList.scrollTop = stickToBottom ? messagesList.scrollHeight : previousScroll;
   } catch (error) {
     messagesList.innerHTML = `<p class="social-error">${escapeHTML(error.message)}</p>`;
+  }
+}
+
+function toggleGroupComposer(forceOpen) {
+  const panel = document.getElementById("create-group-panel");
+  const settings = document.getElementById("messaging-settings-panel");
+  const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : panel.hidden;
+  panel.hidden = !shouldOpen;
+  settings.hidden = true;
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-new-group").setAttribute("aria-expanded", String(shouldOpen));
+  if (shouldOpen) document.getElementById("group-title").focus();
+}
+
+async function createGroupChat(event) {
+  event.preventDefault();
+  const titleInput = document.getElementById("group-title");
+  const membersInput = document.getElementById("group-members");
+  const message = document.getElementById("group-create-message");
+  const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+  const title = titleInput.value.trim();
+  const memberNames = membersInput.value.split(",").map((name) => name.trim()).filter(Boolean);
+  message.textContent = "";
+  message.classList.remove("is-error");
+  submitButton.disabled = true;
+  try {
+    const group = await apiRequest("/api/conversations/groups", {
+      method: "POST",
+      body: JSON.stringify({ title, memberNames }),
+    });
+    const conversations = await loadConversations();
+    const created = conversations.find((item) => item.id === group.id) || {
+      ...group,
+      members: group.members.map((member) => ({
+        id: member.id,
+        displayName: member.displayName || member.display_name,
+      })),
+      isGroup: true,
+      restricted: false,
+      muted: false,
+      unreadCount: 0,
+    };
+    titleInput.value = "";
+    membersInput.value = "";
+    toggleGroupComposer(false);
+    await selectConversation(created);
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add("is-error");
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+async function updateConversationSettings(values) {
+  if (!state.activeConversationId) return;
+  try {
+    await apiRequest(
+      `/api/conversations/${encodeURIComponent(state.activeConversationId)}/settings`,
+      { method: "PATCH", body: JSON.stringify(values) }
+    );
+    const conversations = await loadConversations();
+    const active = conversations.find((item) => item.id === state.activeConversationId);
+    if (active) await selectConversation(active);
+  } catch (error) {
+    alert(`No se pudo actualizar el chat: ${error.message}`);
+  }
+}
+
+async function shareContact() {
+  const contactName = window.prompt("Nombre exacto del contacto de Nexa:");
+  if (!contactName?.trim() || !state.activeConversationId) return;
+  try {
+    await apiRequest(`/api/conversations/${encodeURIComponent(state.activeConversationId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ messageType: "contact", contactName: contactName.trim() }),
+    });
+    await loadMessages(state.activeConversationId);
+    await loadConversations();
+  } catch (error) {
+    alert(`No se pudo compartir el contacto: ${error.message}`);
+  }
+}
+
+function showMessageAttachmentPreview(files) {
+  const preview = document.getElementById("message-attachment-preview");
+  preview.hidden = files.length === 0;
+  preview.textContent = files.map((file) => `${file.name} (${Math.ceil(file.size / 1024)} KB)`).join(" · ");
+}
+
+async function sendConversationMessage({ body = "", files = [], messageType = "text", contactName = "" } = {}) {
+  if (!state.activeConversationId) return;
+  const trimmedBody = body.trim();
+  if (!trimmedBody && files.length === 0 && messageType !== "contact") return;
+  await apiRequest(
+    `/api/conversations/${encodeURIComponent(state.activeConversationId)}/messages`,
+    {
+      method: "POST",
+      body: createRequestBody({ body: trimmedBody, messageType, contactName }, files),
+    }
+  );
+  await setTypingStatus(false);
+  await loadMessages(state.activeConversationId);
+  const conversations = await loadConversations();
+  const active = conversations.find((item) => item.id === state.activeConversationId);
+  state.activeConversationUpdatedAt = active?.updatedAt || null;
+  try {
+    await loadNotifications(false);
+  } catch (error) {
+    console.error("No se pudo actualizar el contador de notificaciones:", error);
+  }
+}
+
+async function playMessageNotificationSound() {
+  if (!state.messagingPreferences.soundEnabled || document.visibilityState === "hidden") return;
+  try {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) return;
+    const context = new AudioContextConstructor();
+    await context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = 740;
+    gain.gain.setValueAtTime(0.08, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.18);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.18);
+    oscillator.onended = () => void context.close();
+  } catch (error) {
+    console.error("No se pudo reproducir el sonido de notificación:", error);
+  }
+}
+
+async function connectPrivateCall(call, isVideo) {
+  const modal = document.getElementById("private-call-modal");
+  const status = document.getElementById("private-call-status");
+  const title = document.getElementById("private-call-title");
+  const remoteVideo = document.getElementById("private-call-remote-video");
+  const localVideo = document.getElementById("private-call-local-video");
+  const audioContainer = document.getElementById("private-call-audio");
+  const callTypeLabel = isVideo ? "Videollamada" : "Llamada de voz";
+  privateCallId = call.id;
+  privateCallMicEnabled = true;
+  privateCallCameraEnabled = Boolean(isVideo);
+  isEndingPrivateCall = false;
+  title.textContent = callTypeLabel;
+  status.textContent = call.status === "ringing" ? "Llamando…" : "Conectando…";
+  remoteVideo.replaceChildren();
+  localVideo.replaceChildren();
+  audioContainer.replaceChildren();
+  localVideo.hidden = !isVideo;
+  remoteVideo.hidden = !isVideo;
+  document.getElementById("btn-private-call-camera").hidden = !isVideo;
+  document.getElementById("btn-private-call-mute").textContent = "Silenciar micrófono";
+  document.getElementById("btn-private-call-camera").textContent = "Apagar cámara";
+  modal.classList.remove("hidden");
+
+  try {
+    const livekitBase = API_BASE_URL || DEFAULT_API_BASE_URL;
+    const { Room, RoomEvent, Track } = await import(
+      `${livekitBase.replace(/\/+$/, "")}/vendor/livekit/livekit-client.esm.mjs`
+    );
+    const room = new Room();
+    privateCallRoom = room;
+    room.on(RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === Track.Kind.Video && isVideo) {
+        track.attach(remoteVideo);
+      } else if (track.kind === Track.Kind.Audio) {
+        audioContainer.appendChild(track.attach());
+      }
+    });
+    room.on(RoomEvent.Disconnected, () => {
+      if (privateCallRoom === room && !isEndingPrivateCall) {
+        status.textContent = "La conexión se interrumpió.";
+      }
+    });
+    await room.connect(call.wsUrl, call.token);
+    await room.localParticipant.setMicrophoneEnabled(true);
+    if (isVideo) {
+      await room.localParticipant.setCameraEnabled(true);
+      const localVideoPublication = Array.from(room.localParticipant.videoTrackPublications.values())[0];
+      localVideoPublication?.track?.attach(localVideo);
+    }
+    status.textContent = "Conectado";
+    window.clearInterval(privateCallStatusTimer);
+    privateCallStatusTimer = window.setInterval(() => void pollPrivateCallStatus(call.id), 2500);
+  } catch (error) {
+    await finishPrivateCall(false);
+    alert(`No se pudo conectar la llamada: ${error.message}`);
+  }
+}
+
+async function pollPrivateCallStatus(callId) {
+  if (!callId || callId !== privateCallId) return;
+  try {
+    const call = await apiRequest(`/api/private-calls/${encodeURIComponent(callId)}`);
+    const status = document.getElementById("private-call-status");
+    if (call.status === "active") {
+      status.textContent = "Conectado";
+      return;
+    }
+    if (call.status === "declined") {
+      status.textContent = "La llamada fue rechazada.";
+      await finishPrivateCall(false);
+    } else if (["ended", "missed"].includes(call.status)) {
+      status.textContent = call.status === "missed" ? "No hubo respuesta." : "Llamada finalizada.";
+      await finishPrivateCall(false);
+    }
+  } catch (error) {
+    console.error("No se pudo consultar el estado de la llamada:", error);
+  }
+}
+
+async function finishPrivateCall(notifyServer = true) {
+  if (isEndingPrivateCall) return;
+  isEndingPrivateCall = true;
+  window.clearInterval(privateCallStatusTimer);
+  const callId = privateCallId;
+  privateCallId = null;
+  if (notifyServer && callId) {
+    try {
+      await apiRequest(`/api/private-calls/${encodeURIComponent(callId)}/end`, { method: "PATCH" });
+    } catch (error) {
+      alert(`No se pudo finalizar la llamada en el servidor: ${error.message}`);
+    }
+  }
+  if (privateCallRoom) {
+    await privateCallRoom.disconnect();
+    privateCallRoom = null;
+  }
+  document.getElementById("private-call-remote-video").replaceChildren();
+  document.getElementById("private-call-local-video").replaceChildren();
+  document.getElementById("private-call-audio").replaceChildren();
+  document.getElementById("private-call-modal").classList.add("hidden");
+  isEndingPrivateCall = false;
+}
+
+async function startPrivateCall(callType) {
+  const conversationId = state.activeConversationId;
+  if (!conversationId || !state.privateCallsEnabled) {
+    alert("Las llamadas requieren PostgreSQL y credenciales LiveKit configuradas en el servidor.");
+    return;
+  }
+  try {
+    const call = await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}/calls`, {
+      method: "POST",
+      body: JSON.stringify({ callType }),
+    });
+    await connectPrivateCall(call, callType === "video");
+  } catch (error) {
+    alert(`No se pudo iniciar la llamada: ${error.message}`);
+  }
+}
+
+async function checkIncomingCalls() {
+  if (!state.privateCallsEnabled || !state.currentUser || privateCallId) return;
+  try {
+    const calls = await apiRequest("/api/private-calls/incoming");
+    for (const call of calls) {
+      if (incomingCallIds.has(call.id)) continue;
+      incomingCallIds.add(call.id);
+      const kind = call.callType === "video" ? "videollamada" : "llamada de voz";
+      const accepted = window.confirm(`${call.callerName} te está llamando (${kind}). ¿Aceptar?`);
+      const response = await apiRequest(`/api/private-calls/${encodeURIComponent(call.id)}/respond`, {
+        method: "POST",
+        body: JSON.stringify({ action: accepted ? "accept" : "decline" }),
+      });
+      if (accepted) await connectPrivateCall(response, call.callType === "video");
+      break;
+    }
+  } catch (error) {
+    console.error("No se pudieron revisar las llamadas entrantes:", error);
+  }
+}
+
+async function checkPrivateCallsAvailability() {
+  try {
+    const result = await apiRequest("/api/private-calls/availability");
+    state.privateCallsEnabled = result.enabled;
+    if (result.enabled && state.currentUser && !privateCallIncomingTimer) {
+      privateCallIncomingTimer = window.setInterval(() => void checkIncomingCalls(), 4000);
+    }
+  } catch (error) {
+    console.error("No se pudo consultar la disponibilidad de llamadas:", error);
   }
 }
 
@@ -1832,6 +2424,7 @@ async function openMessages(recipientName = "", conversationId = "") {
   document.getElementById("conversation-list").innerHTML =
     '<p class="social-empty">Cargando conversaciones...</p>';
   try {
+    await loadMessagingPreferences();
     if (recipientName) {
       const conversation = await apiRequest("/api/conversations", {
         method: "POST",
@@ -1847,7 +2440,9 @@ async function openMessages(recipientName = "", conversationId = "") {
       await selectConversation(selected);
     } else {
       state.activeConversationId = null;
+      state.activeConversation = null;
       state.activeConversationUpdatedAt = null;
+      document.querySelector(".conversation-actions").hidden = true;
       messagesDialogEl.classList.remove("has-active-conversation");
       conversationHeadingContentEl.innerHTML = `
         <span class="conversation-empty-avatar" aria-hidden="true">✦</span>
@@ -1856,6 +2451,7 @@ async function openMessages(recipientName = "", conversationId = "") {
       document.getElementById("messages-list").innerHTML =
         '<p class="social-empty">Tus mensajes aparecerán aquí.</p>';
       document.getElementById("message-form").hidden = true;
+      document.getElementById("pinned-messages").hidden = true;
     }
   } catch (error) {
     state.activeConversationUpdatedAt = null;
@@ -2162,6 +2758,7 @@ authFormEl.onsubmit = async (event) => {
     try {
       await loadNotifications(false);
       await syncMessageInbox();
+      await checkPrivateCallsAvailability();
     } catch (error) {
       console.error("No se pudo actualizar el contador de notificaciones:", error);
     }
@@ -2172,14 +2769,143 @@ authFormEl.onsubmit = async (event) => {
   }
 };
 document.getElementById("btn-messages").onclick = () => openMessages();
-document.getElementById("btn-close-messages").onclick = () => {
+function closeMessagesDialog() {
   messagesModalEl.classList.add("hidden");
-};
+  document.getElementById("conversation-more-menu").hidden = true;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+  document.getElementById("messaging-settings-panel").hidden = true;
+  document.getElementById("create-group-panel").hidden = true;
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-new-group").setAttribute("aria-expanded", "false");
+  window.clearInterval(typingPollingTimer);
+  window.clearTimeout(typingUpdateTimer);
+  window.clearTimeout(typingIdleTimer);
+  void setTypingStatus(false);
+  if (voiceRecorder?.state === "recording") {
+    discardVoiceRecording = true;
+    voiceRecorder.stop();
+  }
+}
+document.getElementById("btn-close-messages").onclick = closeMessagesDialog;
 document.getElementById("btn-conversation-back").onclick = () => {
   messagesDialogEl.classList.remove("has-active-conversation");
 };
 messagesModalEl.addEventListener("click", (event) => {
-  if (event.target === messagesModalEl) messagesModalEl.classList.add("hidden");
+  if (event.target === messagesModalEl) closeMessagesDialog();
+});
+document.getElementById("btn-new-group").onclick = () => toggleGroupComposer();
+document.getElementById("btn-cancel-group").onclick = () => toggleGroupComposer(false);
+document.getElementById("create-group-form").onsubmit = createGroupChat;
+document.getElementById("btn-messaging-settings").onclick = () => {
+  const panel = document.getElementById("messaging-settings-panel");
+  const shouldOpen = panel.hidden;
+  panel.hidden = !shouldOpen;
+  document.getElementById("create-group-panel").hidden = true;
+  document.getElementById("btn-new-group").setAttribute("aria-expanded", "false");
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", String(shouldOpen));
+};
+document.getElementById("btn-close-messaging-settings").onclick = () => {
+  document.getElementById("messaging-settings-panel").hidden = true;
+  document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+};
+document.getElementById("btn-conversation-more").onclick = () => {
+  const menu = document.getElementById("conversation-more-menu");
+  menu.hidden = !menu.hidden;
+  document.getElementById("btn-conversation-more").setAttribute("aria-expanded", String(!menu.hidden));
+};
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!target.closest(".conversation-more-wrap")) {
+    document.getElementById("conversation-more-menu").hidden = true;
+    document.getElementById("btn-conversation-more").setAttribute("aria-expanded", "false");
+  }
+  if (!target.closest("#messaging-settings-panel") && !target.closest("#btn-messaging-settings")) {
+    document.getElementById("messaging-settings-panel").hidden = true;
+    document.getElementById("btn-messaging-settings").setAttribute("aria-expanded", "false");
+  }
+  if (!target.closest("#create-group-panel") && !target.closest("#btn-new-group")) {
+    document.getElementById("create-group-panel").hidden = true;
+    document.getElementById("btn-new-group").setAttribute("aria-expanded", "false");
+  }
+});
+document.getElementById("btn-toggle-mute-chat").onclick = () => {
+  if (state.activeConversation) {
+    void updateConversationSettings({ muted: !state.activeConversation.muted });
+  }
+};
+document.getElementById("btn-toggle-restrict-chat").onclick = () => {
+  if (state.activeConversation) {
+    const restricted = !state.activeConversation.restricted;
+    void updateConversationSettings({ restricted, muted: restricted ? true : false });
+  }
+};
+document.getElementById("btn-delete-chat").onclick = async () => {
+  if (!state.activeConversationId || !window.confirm("¿Eliminar este chat de tu bandeja? No se eliminará para los demás.")) return;
+  try {
+    await apiRequest(`/api/conversations/${encodeURIComponent(state.activeConversationId)}`, { method: "DELETE" });
+    state.activeConversationId = null;
+    state.activeConversation = null;
+    state.activeConversationUpdatedAt = null;
+    window.clearInterval(typingPollingTimer);
+    document.querySelector(".conversation-actions").hidden = true;
+    document.getElementById("message-form").hidden = true;
+    document.getElementById("pinned-messages").hidden = true;
+    messagesDialogEl.classList.remove("has-active-conversation");
+    conversationHeadingContentEl.innerHTML = '<div><strong>Elige una conversación</strong><small>El chat se eliminó de tu bandeja.</small></div>';
+    document.getElementById("messages-list").innerHTML = "";
+    await loadConversations();
+  } catch (error) {
+    alert(`No se pudo eliminar el chat: ${error.message}`);
+  }
+};
+document.getElementById("btn-block-chat").onclick = async () => {
+  const name = state.activeConversation?.otherUserName;
+  if (!name || !window.confirm(`¿Bloquear a ${name}? No podrá escribirte ni ver tu contenido.`)) return;
+  try {
+    await apiRequest(`/api/profiles/${encodeURIComponent(name)}/block`, { method: "POST" });
+    state.activeConversationId = null;
+    state.activeConversation = null;
+    document.querySelector(".conversation-actions").hidden = true;
+    document.getElementById("message-form").hidden = true;
+    document.getElementById("pinned-messages").hidden = true;
+    messagesDialogEl.classList.remove("has-active-conversation");
+    document.getElementById("messages-list").innerHTML = "";
+    await loadConversations();
+  } catch (error) {
+    alert(`No se pudo bloquear la cuenta: ${error.message}`);
+  }
+};
+document.getElementById("message-permission-select").onchange = async (event) => {
+  try {
+    const updated = await apiRequest("/api/messaging/preferences", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...state.messagingPreferences,
+        allowFrom: event.currentTarget.value,
+      }),
+    });
+    state.messagingPreferences = updated;
+  } catch (error) {
+    alert(`No se pudo guardar el permiso de mensajes: ${error.message}`);
+    event.currentTarget.value = state.messagingPreferences.allowFrom;
+  }
+};
+["message-notifications-toggle", "message-sound-toggle"].forEach((id) => {
+  document.getElementById(id).onchange = async (event) => {
+    const field = id === "message-sound-toggle" ? "soundEnabled" : "notificationsEnabled";
+    const previous = state.messagingPreferences[field];
+    state.messagingPreferences[field] = event.currentTarget.checked;
+    try {
+      state.messagingPreferences = await apiRequest("/api/messaging/preferences", {
+        method: "PUT",
+        body: JSON.stringify(state.messagingPreferences),
+      });
+    } catch (error) {
+      state.messagingPreferences[field] = previous;
+      event.currentTarget.checked = previous;
+      alert(`No se pudo guardar la preferencia: ${error.message}`);
+    }
+  };
 });
 document.getElementById("btn-notifications").onclick = openNotifications;
 document.getElementById("btn-enable-push").onclick = togglePushNotifications;
@@ -2215,30 +2941,146 @@ document.getElementById("message-body").addEventListener("keydown", (event) => {
   event.preventDefault();
   event.currentTarget.form?.requestSubmit();
 });
+document.getElementById("message-body").addEventListener("input", (event) => {
+  const typing = event.currentTarget.value.trim().length > 0;
+  window.clearTimeout(typingUpdateTimer);
+  window.clearTimeout(typingIdleTimer);
+  if (!typing) {
+    void setTypingStatus(false);
+    return;
+  }
+  typingUpdateTimer = window.setTimeout(() => void setTypingStatus(true), 450);
+  typingIdleTimer = window.setTimeout(() => void setTypingStatus(false), 3500);
+});
+document.getElementById("btn-message-emoji").onclick = () => {
+  const picker = document.getElementById("message-emoji-picker");
+  picker.dataset.messageId = "";
+  picker.hidden = !picker.hidden;
+};
+document.getElementById("message-emoji-picker").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-emoji]");
+  if (!button) return;
+  const picker = event.currentTarget;
+  const messageId = picker.dataset.messageId;
+  if (messageId) {
+    void toggleMessageReaction(messageId, button.dataset.emoji);
+  } else {
+    const input = document.getElementById("message-body");
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    input.setRangeText(button.dataset.emoji, start, end, "end");
+    input.focus();
+  }
+  picker.hidden = true;
+});
+document.getElementById("btn-message-contact").onclick = shareContact;
+document.getElementById("btn-start-audio-call").onclick = () => void startPrivateCall("audio");
+document.getElementById("btn-start-video-call").onclick = () => void startPrivateCall("video");
+document.getElementById("btn-private-call-end").onclick = () => void finishPrivateCall(true);
+document.getElementById("btn-close-private-call").onclick = () => void finishPrivateCall(true);
+document.getElementById("private-call-modal").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) void finishPrivateCall(true);
+});
+document.getElementById("btn-private-call-mute").onclick = async (event) => {
+  if (!privateCallRoom) return;
+  try {
+    privateCallMicEnabled = !privateCallMicEnabled;
+    await privateCallRoom.localParticipant.setMicrophoneEnabled(privateCallMicEnabled);
+    event.currentTarget.textContent = privateCallMicEnabled ? "Silenciar micrófono" : "Activar micrófono";
+  } catch (error) {
+    alert(`No se pudo cambiar el micrófono: ${error.message}`);
+  }
+};
+document.getElementById("btn-private-call-camera").onclick = async (event) => {
+  if (!privateCallRoom) return;
+  try {
+    privateCallCameraEnabled = !privateCallCameraEnabled;
+    await privateCallRoom.localParticipant.setCameraEnabled(privateCallCameraEnabled);
+    event.currentTarget.textContent = privateCallCameraEnabled ? "Apagar cámara" : "Activar cámara";
+    const publication = Array.from(privateCallRoom.localParticipant.videoTrackPublications.values())[0];
+    if (publication?.track) {
+      if (privateCallCameraEnabled) publication.track.attach(document.getElementById("private-call-local-video"));
+      else publication.track.detach();
+    }
+  } catch (error) {
+    alert(`No se pudo cambiar la cámara: ${error.message}`);
+  }
+};
+document.getElementById("message-media-input").onchange = (event) => {
+  const files = Array.from(event.currentTarget.files || []);
+  if (files.some((file) => file.size > 50 * 1024 * 1024)) {
+    alert("Cada archivo debe pesar menos de 50 MB.");
+    event.currentTarget.value = "";
+    showMessageAttachmentPreview([]);
+    return;
+  }
+  showMessageAttachmentPreview(files);
+};
+document.getElementById("btn-message-audio").onclick = async (event) => {
+  const button = event.currentTarget;
+  if (voiceRecorder?.state === "recording") {
+    voiceRecorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    alert("Este navegador no permite grabar audio.");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    voiceRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    voiceRecorderChunks = [];
+    voiceRecorder.ondataavailable = (recordEvent) => {
+      if (recordEvent.data.size > 0) voiceRecorderChunks.push(recordEvent.data);
+    };
+    voiceRecorder.onstop = async () => {
+      stream.getTracks().forEach((track) => track.stop());
+      button.textContent = "🎙";
+      button.setAttribute("aria-label", "Grabar mensaje de voz");
+      if (discardVoiceRecording) {
+        discardVoiceRecording = false;
+        voiceRecorderChunks = [];
+        return;
+      }
+      if (voiceRecorderChunks.length === 0) return;
+      const audio = new Blob(voiceRecorderChunks, { type: voiceRecorder.mimeType || "audio/webm" });
+      voiceRecorderChunks = [];
+      const audioType = audio.type.split(";")[0];
+      const audioExtension = audioType === "audio/ogg" ? "ogg" : audioType === "audio/mp4" ? "m4a" : "webm";
+      try {
+        await sendConversationMessage({
+          files: [new File([audio], `mensaje-${Date.now()}.${audioExtension}`, { type: audioType })],
+          messageType: "audio",
+        });
+      } catch (error) {
+        alert(`No se pudo enviar el audio: ${error.message}`);
+      }
+    };
+    voiceRecorder.start();
+    button.textContent = "■";
+    button.setAttribute("aria-label", "Detener grabación de voz");
+  } catch (error) {
+    alert(`No se pudo iniciar la grabación: ${error.message}`);
+  }
+};
 document.getElementById("message-form").onsubmit = async (event) => {
   event.preventDefault();
   messagingSyncToken += 1;
   if (!requireSocialAccount() || !state.activeConversationId) return;
   const bodyInput = document.getElementById("message-body");
   const sendButton = event.currentTarget.querySelector("button[type=submit]");
+  const fileInput = document.getElementById("message-media-input");
   const body = bodyInput.value.trim();
-  if (!body) return;
+  const files = Array.from(fileInput.files || []);
+  if (!body && files.length === 0) return;
   sendButton.disabled = true;
   try {
-    await apiRequest(
-      `/api/conversations/${encodeURIComponent(state.activeConversationId)}/messages`,
-      { method: "POST", body: JSON.stringify({ body }) }
-    );
+    await sendConversationMessage({ body, files });
     bodyInput.value = "";
-    await loadMessages(state.activeConversationId);
-    const conversations = await loadConversations();
-    const active = conversations.find((item) => item.id === state.activeConversationId);
-    state.activeConversationUpdatedAt = active?.updatedAt || null;
-    try {
-      await loadNotifications(false);
-    } catch (error) {
-      console.error("No se pudo actualizar el contador de notificaciones:", error);
-    }
+    fileInput.value = "";
+    showMessageAttachmentPreview([]);
   } catch (error) {
     alert(`No se pudo enviar el mensaje: ${error.message}`);
   } finally {
@@ -2286,10 +3128,15 @@ creatorDashboardModalEl.addEventListener("click", (event) => {
 
 async function logout() {
   try {
+    if (privateCallId) await finishPrivateCall(true);
     await apiRequest("/api/auth/logout", { method: "POST" });
     state.currentUser = null;
+    state.privateCallsEnabled = false;
+    window.clearInterval(privateCallIncomingTimer);
+    privateCallIncomingTimer = null;
     state.savedThreadIds.clear();
     state.activeConversationId = null;
+    state.activeConversation = null;
     state.activeConversationUpdatedAt = null;
     updateAccountButton();
     updateNotificationBadge(0);
@@ -2697,6 +3544,7 @@ async function init() {
       try {
         await loadNotifications(false);
         await syncMessageInbox();
+        await checkPrivateCallsAvailability();
       } catch (error) {
         console.error("No se pudo cargar el contador de notificaciones:", error);
       }
