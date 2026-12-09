@@ -1213,6 +1213,17 @@ select:focus-visible {
     padding: 15px;
   }
 
+  .interest-discovery {
+    gap: 12px;
+    padding: 15px;
+  }
+
+  .interest-discovery-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+
   .topbar {
     align-items: flex-start;
   }
@@ -1893,6 +1904,78 @@ body[data-theme="dark"] .messages-dialog .message-bubble.mine small {
     radial-gradient(ellipse at 100% 100%, rgba(243, 77, 206, 0.08), transparent 38%),
     var(--nx-glass);
   box-shadow: var(--nx-shadow), inset 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.interest-discovery {
+  display: grid;
+  gap: 15px;
+  padding: 18px 20px;
+  overflow: hidden;
+  border: 1px solid var(--nx-border);
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 98% 0%, rgba(156, 98, 255, 0.12), transparent 38%),
+    var(--nx-glass);
+  box-shadow: var(--nx-shadow), inset 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.interest-discovery-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.interest-discovery-heading .feed-kicker {
+  margin: 0 0 4px;
+  font-size: 0.63rem;
+}
+
+.interest-discovery-heading h2 {
+  margin: 0;
+  color: var(--nx-text);
+  font-size: 1.08rem;
+}
+
+.interest-discovery-note {
+  color: var(--nx-muted);
+  font-size: 0.73rem;
+}
+
+.interest-chips {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  padding: 2px 2px 5px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--nx-violet) transparent;
+}
+
+.interest-chip {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid var(--nx-border);
+  border-radius: 999px;
+  background: var(--nx-glass-soft);
+  color: var(--nx-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.77rem;
+  font-weight: 650;
+  transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+}
+
+.interest-chip:hover {
+  border-color: rgba(91, 131, 255, 0.55);
+  transform: translateY(-1px);
+}
+
+.interest-chip.is-active {
+  border-color: transparent;
+  background: linear-gradient(110deg, var(--nx-blue), var(--nx-violet) 72%, var(--nx-magenta));
+  box-shadow: 0 5px 16px rgba(91, 101, 225, 0.25);
+  color: #fff;
 }
 
 .stories-heading {

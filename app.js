@@ -3291,6 +3291,23 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   };
 });
 
+document.querySelectorAll(".interest-chip").forEach((button) => {
+  button.addEventListener("click", async () => {
+    document.querySelectorAll(".interest-chip").forEach((chip) => {
+      const selected = chip === button;
+      chip.classList.toggle("is-active", selected);
+      chip.setAttribute("aria-pressed", String(selected));
+    });
+
+    state.currentFeed = "explore";
+    state.searchQuery = button.dataset.interest || "";
+    feedSearchEl.value = state.searchQuery;
+    updateTabUI();
+    renderCircles();
+    await loadThreads();
+  });
+});
+
 appDockEl?.addEventListener("click", (event) => {
   const button = event.target.closest(".dock-item");
   if (!button) return;
@@ -3395,6 +3412,14 @@ storyCreateFormEl.addEventListener("submit", async (event) => {
 const feedSearchEl = document.getElementById("feed-search");
 feedSearchEl.addEventListener("input", () => {
   state.searchQuery = feedSearchEl.value;
+  const selectedChip = Array.from(document.querySelectorAll(".interest-chip"))
+    .find((chip) => chip.dataset.interest === state.searchQuery) ||
+    document.querySelector('.interest-chip[data-interest=""]');
+  document.querySelectorAll(".interest-chip").forEach((chip) => {
+    const selected = chip === selectedChip;
+    chip.classList.toggle("is-active", selected);
+    chip.setAttribute("aria-pressed", String(selected));
+  });
   renderFeed();
 });
 
