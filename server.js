@@ -63,6 +63,19 @@ const MEDIA_EXTENSIONS = {
   "video/mp4": "mp4",
   "video/webm": "webm",
   "video/quicktime": "mov",
+  "audio/webm": "webm",
+  "audio/webm;codecs=opus": "webm",
+  "audio/ogg": "ogg",
+  "audio/ogg;codecs=opus": "ogg",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/wav": "wav",
+  "application/pdf": "pdf",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "application/zip": "zip",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
 };
 
 function getSeasonForDate(date = new Date()) {
@@ -106,12 +119,30 @@ const mediaUpload = multer({
   }),
   limits: { files: 10, fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, callback) => {
-    if (MEDIA_EXTENSIONS[file.mimetype]) {
+    if ((file.mimetype.startsWith("image/") || file.mimetype.startsWith("video/")) &&
+        MEDIA_EXTENSIONS[file.mimetype]) {
       callback(null, true);
       return;
     }
 
     callback(new Error("Formato no compatible. Usa JPG, PNG, GIF, WEBP, AVIF, MP4, WEBM o MOV."));
+  },
+});
+const chatMediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: TEMP_UPLOAD_DIR,
+    filename: (_req, file, callback) => {
+      callback(null, `${crypto.randomBytes(16).toString("hex")}.${MEDIA_EXTENSIONS[file.mimetype]}`);
+    },
+  }),
+  limits: { files: 10, fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (MEDIA_EXTENSIONS[file.mimetype]) {
+      callback(null, true);
+      return;
+    }
+
+    callback(new Error("Adjunta una imagen, video, audio, PDF, texto, CSV, ZIP, DOCX o XLSX compatible."));
   },
 });
 const profileImageUpload = multer({
@@ -453,6 +484,20 @@ function receiveMedia(req, res, next) {
   });
 }
 
+function receiveChatMedia(req, res, next) {
+  chatMediaUpload.array("media", 10)(req, res, (error) => {
+    if (!error) {
+      next();
+      return;
+    }
+
+    const status = error instanceof multer.MulterError
+      ? error.code === "LIMIT_FILE_SIZE" ? 413 : 400
+      : 415;
+    res.status(status).json({ error: error.message });
+  });
+}
+
 function receiveProfileImages(req, res, next) {
   profileImageUpload.fields([
     { name: "avatar", maxCount: 1 },
@@ -500,7 +545,11 @@ async function storeMediaFiles(files) {
       };
 
       if (hasCloudinaryConfig) {
-        const resourceType = file.mimetype.startsWith("video/") ? "video" : "image";
+        const resourceType = file.mimetype.startsWith("image/")
+          ? "image"
+          : file.mimetype.startsWith("video/") || file.mimetype.startsWith("audio/")
+            ? "video"
+            : "raw";
         const uploaded = await cloudinary.uploader.upload(file.path, {
           folder: "el-hilo-vivo",
           resource_type: resourceType,
@@ -2515,34 +2564,101 @@ app.patch("/api/notifications/read", requireAuth, async (req, res) => {
   }
 });
 
+async function canReceiveMessageFrom(database, recipientId, senderId) {
+  const result = await database.query(
+    `SELECT COALESCE(user_messaging_preferences.allow_from, 'everyone') AS allow_from
+     FROM users
+     LEFT JOIN user_messaging_preferences
+       ON user_messaging_preferences.user_id = users.id
+     WHERE users.id = $1`,
+    [recipientId]
+  );
+  const allowFrom = result.rows[0]?.allow_from || "everyone";
+  if (allowFrom === "everyone") return true;
+  if (allowFrom === "followed") {
+    const followed = await database.query(
+      "SELECT 1 FROM user_follows WHERE follower_id = $1 AND followed_id = $2",
+      [recipientId, senderId]
+    );
+    return followed.rowCount > 0;
+  }
+  const friends = await database.query(
+    `SELECT 1 FROM user_friendships
+     WHERE user_low_id = LEAST($1::uuid, $2::uuid)
+       AND user_high_id = GREATEST($1::uuid, $2::uuid)`,
+    [recipientId, senderId]
+  );
+  return friends.rowCount > 0;
+}
+
+async function hasBlockedConversationParticipant(database, conversationId, userId) {
+  const result = await database.query(
+    `SELECT 1 FROM user_blocks
+     JOIN conversation_members peer ON peer.conversation_id = $1 AND peer.user_id <> $2
+     WHERE (user_blocks.blocker_id = $2 AND user_blocks.blocked_id = peer.user_id)
+        OR (user_blocks.blocker_id = peer.user_id AND user_blocks.blocked_id = $2)
+     LIMIT 1`,
+    [conversationId, userId]
+  );
+  return result.rowCount > 0;
+}
+
 app.get("/api/conversations", requireAuth, async (req, res) => {
   if (!pool) return res.json([]);
   try {
     const result = await pool.query(
       `SELECT conversations.id,
+              conversations.title,
+              conversations.is_group,
+              mine.restricted_at,
+              mine.is_muted,
+              members.items AS members,
               other_user.id AS other_user_id,
               other_user.display_name AS other_user_name,
               latest.body AS latest_body,
               latest.created_at AS latest_created_at,
               (SELECT count(*) FROM messages unread
                WHERE unread.conversation_id = conversations.id
-                 AND unread.sender_id = other_user.id
-                 AND unread.read_at IS NULL) AS unread_count
+                 AND unread.sender_id <> $1
+                 AND NOT EXISTS (
+                   SELECT 1 FROM message_reads
+                   WHERE message_reads.message_id = unread.id
+                     AND message_reads.user_id = $1
+                 )) AS unread_count
        FROM conversations
        JOIN conversation_members mine
          ON mine.conversation_id = conversations.id AND mine.user_id = $1
-       JOIN conversation_members theirs
-         ON theirs.conversation_id = conversations.id AND theirs.user_id <> $1
-       JOIN users other_user ON other_user.id = theirs.user_id
+       LEFT JOIN LATERAL (
+         SELECT users.id, users.display_name
+         FROM conversation_members peers
+         JOIN users ON users.id = peers.user_id
+         WHERE peers.conversation_id = conversations.id AND peers.user_id <> $1
+         ORDER BY users.display_name
+         LIMIT 1
+       ) other_user ON true
+       JOIN LATERAL (
+         SELECT json_agg(json_build_object(
+           'id', users.id,
+           'displayName', users.display_name
+         ) ORDER BY users.display_name) AS items
+         FROM conversation_members peers
+         JOIN users ON users.id = peers.user_id
+         WHERE peers.conversation_id = conversations.id
+       ) members ON true
        LEFT JOIN LATERAL (
          SELECT body, created_at FROM messages
          WHERE conversation_id = conversations.id
          ORDER BY created_at DESC LIMIT 1
        ) latest ON true
-       WHERE NOT EXISTS (
-         SELECT 1 FROM user_blocks
-         WHERE (user_blocks.blocker_id = $1 AND user_blocks.blocked_id = other_user.id)
-            OR (user_blocks.blocker_id = other_user.id AND user_blocks.blocked_id = $1)
+       WHERE mine.hidden_at IS NULL
+         AND NOT EXISTS (
+         SELECT 1
+         FROM conversation_members peers
+         JOIN user_blocks ON
+           (user_blocks.blocker_id = $1 AND user_blocks.blocked_id = peers.user_id)
+           OR (user_blocks.blocker_id = peers.user_id AND user_blocks.blocked_id = $1)
+         WHERE peers.conversation_id = conversations.id
+           AND peers.user_id <> $1
        )
        ORDER BY COALESCE(latest.created_at, conversations.created_at) DESC`,
       [req.user.id]
@@ -2551,6 +2667,11 @@ app.get("/api/conversations", requireAuth, async (req, res) => {
       id: row.id,
       otherUserId: row.other_user_id,
       otherUserName: row.other_user_name,
+      isGroup: row.is_group,
+      title: row.title || "",
+      members: row.members || [],
+      restricted: Boolean(row.restricted_at),
+      muted: row.is_muted,
       latestBody: row.latest_body || "",
       updatedAt: row.latest_created_at || null,
       unreadCount: Number(row.unread_count),
@@ -2593,6 +2714,9 @@ app.post("/api/conversations", requireAuth, async (req, res) => {
     if (blocked.rowCount > 0) {
       return res.status(403).json({ error: "No se puede iniciar esta conversación." });
     }
+    if (!await canReceiveMessageFrom(client, target.id, req.user.id)) {
+      return res.status(403).json({ error: "Esta cuenta solo acepta mensajes de sus contactos." });
+    }
 
     const existing = await client.query(
       `SELECT conversations.id
@@ -2607,6 +2731,10 @@ app.post("/api/conversations", requireAuth, async (req, res) => {
       [req.user.id, target.id]
     );
     if (existing.rowCount > 0) {
+      await client.query(
+        "UPDATE conversation_members SET hidden_at = NULL WHERE conversation_id = $1 AND user_id = $2",
+        [existing.rows[0].id, req.user.id]
+      );
       return res.json({ id: existing.rows[0].id, otherUserName: target.display_name });
     }
 
@@ -2636,6 +2764,406 @@ app.post("/api/conversations", requireAuth, async (req, res) => {
   }
 });
 
+app.post("/api/conversations/groups", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para crear grupos." });
+  const title = typeof req.body.title === "string" ? req.body.title.trim() : "";
+  const names = Array.isArray(req.body.memberNames)
+    ? req.body.memberNames
+      .filter((name) => typeof name === "string")
+      .map((name) => name.trim().toLocaleLowerCase())
+      .filter(Boolean)
+    : [];
+  const uniqueNames = [...new Set(names)];
+  if (!title || title.length > 60 || uniqueNames.length < 2 || uniqueNames.length > 30) {
+    return res.status(400).json({ error: "Indica un nombre y entre 2 y 30 integrantes para el grupo." });
+  }
+
+  let client = null;
+  let inTransaction = false;
+  try {
+    client = await pool.connect();
+    const targets = await client.query(
+      "SELECT id, display_name FROM users WHERE lower(display_name) = ANY($1::text[])",
+      [uniqueNames]
+    );
+    if (targets.rowCount !== uniqueNames.length) {
+      return res.status(404).json({ error: "No encontramos una o más cuentas del grupo." });
+    }
+
+    const targetIds = targets.rows.map((target) => target.id);
+    if (targetIds.includes(req.user.id)) {
+      return res.status(400).json({ error: "No incluyas tu propia cuenta; te añadiremos automáticamente." });
+    }
+    const blocked = await client.query(
+      `SELECT 1 FROM user_blocks
+       WHERE (blocker_id = $1 AND blocked_id = ANY($2::uuid[]))
+          OR (blocked_id = $1 AND blocker_id = ANY($2::uuid[]))
+       LIMIT 1`,
+      [req.user.id, targetIds]
+    );
+    if (blocked.rowCount > 0) {
+      return res.status(403).json({ error: "No se puede crear un grupo con una cuenta bloqueada." });
+    }
+    for (const targetId of targetIds) {
+      if (!await canReceiveMessageFrom(client, targetId, req.user.id)) {
+        return res.status(403).json({ error: "Una o más cuentas solo aceptan mensajes de sus contactos." });
+      }
+    }
+
+    const conversationId = crypto.randomUUID();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query(
+      "INSERT INTO conversations (id, title, is_group) VALUES ($1, $2, true)",
+      [conversationId, title]
+    );
+    await client.query(
+      `INSERT INTO conversation_members (conversation_id, user_id)
+       SELECT $1, member_id FROM unnest($2::uuid[]) AS member_id
+       UNION ALL SELECT $1, $3`,
+      [conversationId, targetIds, req.user.id]
+    );
+    await client.query("COMMIT");
+    inTransaction = false;
+    return res.status(201).json({
+      id: conversationId,
+      title,
+      isGroup: true,
+      members: [...targets.rows, { id: req.user.id, display_name: req.user.displayName }]
+        .map((member) => ({ id: member.id, displayName: member.display_name })),
+    });
+  } catch (error) {
+    if (client && inTransaction) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("No se pudo revertir la creación del grupo:", rollbackError);
+      }
+    }
+    console.error("No se pudo crear el grupo:", error);
+    return res.status(500).json({ error: "No se pudo crear el grupo." });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+app.delete("/api/conversations/:conversationId", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para eliminar chats." });
+  try {
+    const result = await pool.query(
+      `UPDATE conversation_members
+       SET hidden_at = now()
+       WHERE conversation_id = $1 AND user_id = $2`,
+      [req.params.conversationId, req.user.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Conversación no encontrada." });
+    return res.json({ hidden: true });
+  } catch (error) {
+    console.error("No se pudo ocultar la conversación:", error);
+    return res.status(500).json({ error: "No se pudo eliminar el chat de tu bandeja." });
+  }
+});
+
+app.patch("/api/conversations/:conversationId/settings", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para editar el chat." });
+  const restricted = typeof req.body.restricted === "boolean" ? req.body.restricted : null;
+  const muted = typeof req.body.muted === "boolean" ? req.body.muted : null;
+  if (restricted === null && muted === null) {
+    return res.status(400).json({ error: "No se indicaron ajustes válidos." });
+  }
+  try {
+    const result = await pool.query(
+      `UPDATE conversation_members
+       SET restricted_at = CASE
+             WHEN $3::boolean IS NULL THEN restricted_at
+             WHEN $3 THEN COALESCE(restricted_at, now())
+             ELSE NULL
+           END,
+           is_muted = COALESCE($4::boolean, is_muted)
+       WHERE conversation_id = $1 AND user_id = $2
+       RETURNING restricted_at, is_muted`,
+      [req.params.conversationId, req.user.id, restricted, muted]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Conversación no encontrada." });
+    return res.json({
+      restricted: Boolean(result.rows[0].restricted_at),
+      muted: result.rows[0].is_muted,
+    });
+  } catch (error) {
+    console.error("No se pudieron guardar los ajustes del chat:", error);
+    return res.status(500).json({ error: "No se pudieron guardar los ajustes del chat." });
+  }
+});
+
+app.get("/api/messaging/preferences", requireAuth, async (req, res) => {
+  if (!pool) return res.json({ allowFrom: "everyone", notificationsEnabled: true, soundEnabled: true });
+  try {
+    const result = await pool.query(
+      `SELECT allow_from, notifications_enabled, sound_enabled
+       FROM user_messaging_preferences WHERE user_id = $1`,
+      [req.user.id]
+    );
+    const preferences = result.rows[0];
+    return res.json({
+      allowFrom: preferences?.allow_from || "everyone",
+      notificationsEnabled: preferences?.notifications_enabled ?? true,
+      soundEnabled: preferences?.sound_enabled ?? true,
+    });
+  } catch (error) {
+    console.error("No se pudieron cargar las preferencias de mensajes:", error);
+    return res.status(500).json({ error: "No se pudieron cargar las preferencias de mensajes." });
+  }
+});
+
+app.put("/api/messaging/preferences", requireAuth, async (req, res) => {
+  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para guardar preferencias." });
+  const { allowFrom, notificationsEnabled, soundEnabled } = req.body || {};
+  if (!["everyone", "followed", "friends"].includes(allowFrom) ||
+      typeof notificationsEnabled !== "boolean" ||
+      typeof soundEnabled !== "boolean") {
+    return res.status(400).json({ error: "Las preferencias de mensajes no son válidas." });
+  }
+  try {
+    await pool.query(
+      `INSERT INTO user_messaging_preferences
+         (user_id, allow_from, notifications_enabled, sound_enabled, updated_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (user_id) DO UPDATE SET
+         allow_from = EXCLUDED.allow_from,
+         notifications_enabled = EXCLUDED.notifications_enabled,
+         sound_enabled = EXCLUDED.sound_enabled,
+         updated_at = now()`,
+      [req.user.id, allowFrom, notificationsEnabled, soundEnabled]
+    );
+    return res.json({ allowFrom, notificationsEnabled, soundEnabled });
+  } catch (error) {
+    console.error("No se pudieron guardar las preferencias de mensajes:", error);
+    return res.status(500).json({ error: "No se pudieron guardar las preferencias de mensajes." });
+  }
+});
+
+app.get("/api/private-calls/availability", requireAuth, (_req, res) => {
+  return res.json({ enabled: Boolean(pool && getLiveKitConfig()) });
+});
+
+app.post("/api/conversations/:conversationId/calls", requireLiveKit, async (req, res) => {
+  const callType = req.body?.callType;
+  if (!["audio", "video"].includes(callType)) {
+    return res.status(400).json({ error: "Elige llamada de voz o videollamada." });
+  }
+  try {
+    await pool.query(
+      `UPDATE conversation_calls SET status = 'missed', ended_at = now()
+       WHERE conversation_id = $1 AND status = 'ringing'
+         AND created_at < now() - interval '45 seconds'`,
+      [req.params.conversationId]
+    );
+    const members = await pool.query(
+      `SELECT users.id FROM conversation_members
+       JOIN users ON users.id = conversation_members.user_id
+       WHERE conversation_members.conversation_id = $1`,
+      [req.params.conversationId]
+    );
+    if (members.rowCount !== 2 || !members.rows.some((member) => member.id === req.user.id)) {
+      return res.status(404).json({ error: "No se encontró una conversación privada válida." });
+    }
+    const blocked = await pool.query(
+      `SELECT 1 FROM user_blocks
+       JOIN conversation_members peer ON peer.conversation_id = $1 AND peer.user_id <> $2
+       WHERE (user_blocks.blocker_id = $2 AND user_blocks.blocked_id = peer.user_id)
+          OR (user_blocks.blocker_id = peer.user_id AND user_blocks.blocked_id = $2)
+       LIMIT 1`,
+      [req.params.conversationId, req.user.id]
+    );
+    if (blocked.rowCount > 0) return res.status(403).json({ error: "No se puede llamar a esta cuenta." });
+    const existing = await pool.query(
+      `SELECT id FROM conversation_calls
+       WHERE conversation_id = $1 AND status IN ('ringing', 'active')
+       ORDER BY created_at DESC LIMIT 1`,
+      [req.params.conversationId]
+    );
+    if (existing.rowCount > 0) {
+      return res.status(409).json({ error: "Ya hay una llamada activa en esta conversación." });
+    }
+
+    const id = crypto.randomUUID();
+    const roomName = `nexa-call-${id}`;
+    await pool.query(
+      `INSERT INTO conversation_calls (id, conversation_id, initiator_id, room_name, call_type)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [id, req.params.conversationId, req.user.id, roomName, callType]
+    );
+    const token = await createLiveKitToken(
+      req.liveKitConfig,
+      { room_name: roomName },
+      req.user,
+      "publisher"
+    );
+    return res.status(201).json({ id, conversationId: req.params.conversationId, callType, status: "ringing", ...token });
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.status(409).json({ error: "Ya hay una llamada activa en esta conversación." });
+    }
+    console.error("No se pudo iniciar la llamada privada:", error);
+    return res.status(500).json({ error: "No se pudo iniciar la llamada privada." });
+  }
+});
+
+app.get("/api/private-calls/incoming", requireLiveKit, async (req, res) => {
+  try {
+    await pool.query(
+      `UPDATE conversation_calls SET status = 'missed', ended_at = now()
+       WHERE status = 'ringing' AND created_at < now() - interval '45 seconds'`
+    );
+    const result = await pool.query(
+      `SELECT conversation_calls.id, conversation_calls.conversation_id,
+              conversation_calls.initiator_id, conversation_calls.room_name,
+              conversation_calls.call_type, conversation_calls.status,
+              users.display_name AS caller_name
+       FROM conversation_calls
+       JOIN conversation_members ON conversation_members.conversation_id = conversation_calls.conversation_id
+         AND conversation_members.user_id = $1
+       JOIN users ON users.id = conversation_calls.initiator_id
+       WHERE conversation_calls.status = 'ringing'
+         AND conversation_calls.initiator_id <> $1
+         AND conversation_calls.created_at > now() - interval '45 seconds'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks
+           WHERE (user_blocks.blocker_id = $1 AND user_blocks.blocked_id = conversation_calls.initiator_id)
+              OR (user_blocks.blocker_id = conversation_calls.initiator_id AND user_blocks.blocked_id = $1)
+         )
+       ORDER BY conversation_calls.created_at DESC
+       LIMIT 5`,
+      [req.user.id]
+    );
+    return res.json(result.rows.map((row) => ({
+      id: row.id,
+      conversationId: row.conversation_id,
+      callType: row.call_type,
+      callerName: row.caller_name,
+      status: row.status,
+    })));
+  } catch (error) {
+    console.error("No se pudieron consultar las llamadas entrantes:", error);
+    return res.status(500).json({ error: "No se pudieron consultar las llamadas entrantes." });
+  }
+});
+
+app.get("/api/private-calls/:callId", requireLiveKit, async (req, res) => {
+  try {
+    await pool.query(
+      `UPDATE conversation_calls SET status = 'missed', ended_at = now()
+       WHERE id = $1 AND status = 'ringing'
+         AND created_at < now() - interval '45 seconds'`,
+      [req.params.callId]
+    );
+    const result = await pool.query(
+      `SELECT conversation_calls.id, conversation_calls.conversation_id,
+              conversation_calls.initiator_id, conversation_calls.room_name,
+              conversation_calls.call_type, conversation_calls.status,
+              initiator.display_name AS initiator_name
+       FROM conversation_calls
+       JOIN conversation_members ON conversation_members.conversation_id = conversation_calls.conversation_id
+         AND conversation_members.user_id = $2
+       JOIN users initiator ON initiator.id = conversation_calls.initiator_id
+       WHERE conversation_calls.id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks
+           JOIN conversation_members peer ON peer.conversation_id = conversation_calls.conversation_id
+             AND peer.user_id <> $2
+           WHERE (user_blocks.blocker_id = $2 AND user_blocks.blocked_id = peer.user_id)
+              OR (user_blocks.blocker_id = peer.user_id AND user_blocks.blocked_id = $2)
+         )`,
+      [req.params.callId, req.user.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Llamada no encontrada." });
+    const call = result.rows[0];
+    return res.json({
+      id: call.id,
+      conversationId: call.conversation_id,
+      callType: call.call_type,
+      status: call.status,
+      initiatorId: call.initiator_id,
+      initiatorName: call.initiator_name,
+    });
+  } catch (error) {
+    console.error("No se pudo consultar la llamada:", error);
+    return res.status(500).json({ error: "No se pudo consultar la llamada." });
+  }
+});
+
+app.post("/api/private-calls/:callId/respond", requireLiveKit, async (req, res) => {
+  const action = req.body?.action;
+  if (!["accept", "decline"].includes(action)) {
+    return res.status(400).json({ error: "Indica si aceptas o rechazas la llamada." });
+  }
+  try {
+    const result = await pool.query(
+      `UPDATE conversation_calls
+       SET status = $3,
+           answered_at = CASE WHEN $3 = 'active' THEN now() ELSE answered_at END,
+           ended_at = CASE WHEN $3 = 'declined' THEN now() ELSE ended_at END
+       WHERE id = $1 AND status = 'ringing' AND initiator_id <> $2
+         AND created_at > now() - interval '45 seconds'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks
+           JOIN conversation_members peer ON peer.conversation_id = conversation_calls.conversation_id
+             AND peer.user_id <> $2
+           WHERE (user_blocks.blocker_id = $2 AND user_blocks.blocked_id = peer.user_id)
+              OR (user_blocks.blocker_id = peer.user_id AND user_blocks.blocked_id = $2)
+         )
+         AND EXISTS (
+           SELECT 1 FROM conversation_members
+           WHERE conversation_members.conversation_id = conversation_calls.conversation_id
+             AND conversation_members.user_id = $2
+         )
+       RETURNING id, conversation_id, room_name, call_type, status`,
+      [req.params.callId, req.user.id, action === "accept" ? "active" : "declined"]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "La llamada ya terminó o no está dirigida a ti." });
+    const call = result.rows[0];
+    if (action === "decline") return res.json({ id: call.id, status: call.status });
+    const token = await createLiveKitToken(
+      req.liveKitConfig,
+      { room_name: call.room_name },
+      req.user,
+      "publisher"
+    );
+    return res.json({
+      id: call.id,
+      conversationId: call.conversation_id,
+      callType: call.call_type,
+      status: call.status,
+      ...token,
+    });
+  } catch (error) {
+    console.error("No se pudo responder la llamada:", error);
+    return res.status(500).json({ error: "No se pudo responder la llamada." });
+  }
+});
+
+app.patch("/api/private-calls/:callId/end", requireLiveKit, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE conversation_calls
+       SET status = 'ended', ended_at = COALESCE(ended_at, now())
+       WHERE id = $1 AND status IN ('ringing', 'active')
+         AND EXISTS (
+           SELECT 1 FROM conversation_members
+           WHERE conversation_members.conversation_id = conversation_calls.conversation_id
+             AND conversation_members.user_id = $2
+         )
+       RETURNING id`,
+      [req.params.callId, req.user.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Llamada no encontrada o ya finalizada." });
+    return res.json({ ended: true });
+  } catch (error) {
+    console.error("No se pudo finalizar la llamada:", error);
+    return res.status(500).json({ error: "No se pudo finalizar la llamada." });
+  }
+});
+
 app.get("/api/conversations/:conversationId/messages", requireAuth, async (req, res) => {
   if (!pool) return res.json([]);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.conversationId)) {
@@ -2662,13 +3190,50 @@ app.get("/api/conversations/:conversationId/messages", requireAuth, async (req, 
     }
 
     await pool.query(
-      `UPDATE messages SET read_at = now()
+      `INSERT INTO message_reads (message_id, user_id)
+       SELECT id, $2 FROM messages
+       WHERE conversation_id = $1 AND sender_id <> $2
+       ON CONFLICT (message_id, user_id) DO NOTHING`,
+      [req.params.conversationId, req.user.id]
+    );
+    await pool.query(
+      `UPDATE messages SET read_at = COALESCE(read_at, now())
        WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL`,
       [req.params.conversationId, req.user.id]
     );
     const result = await pool.query(
       `SELECT messages.id, messages.sender_id, users.display_name AS sender_name,
-              messages.body, messages.created_at
+              messages.body, messages.created_at, messages.message_type,
+              messages.media_items, messages.shared_contact,
+              EXISTS (
+                SELECT 1 FROM conversation_pins
+                WHERE conversation_pins.conversation_id = messages.conversation_id
+                  AND conversation_pins.message_id = messages.id
+              ) AS is_pinned,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'emoji', reaction_counts.emoji,
+                  'count', reaction_counts.count,
+                  'reactedByMe', reaction_counts.reacted_by_me
+                ))
+                FROM (
+                  SELECT emoji, count(*)::int AS count,
+                         bool_or(user_id = $2) AS reacted_by_me
+                  FROM message_reactions
+                  WHERE message_id = messages.id
+                  GROUP BY emoji
+                ) reaction_counts
+              ), '[]'::json) AS reactions,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'userId', readers.id,
+                  'displayName', readers.display_name
+                ))
+                FROM message_reads
+                JOIN users readers ON readers.id = message_reads.user_id
+                WHERE message_reads.message_id = messages.id
+                  AND message_reads.user_id <> messages.sender_id
+              ), '[]'::json) AS read_by
        FROM messages
        JOIN users ON users.id = messages.sender_id
        WHERE messages.conversation_id = $1
@@ -2682,6 +3247,12 @@ app.get("/api/conversations/:conversationId/messages", requireAuth, async (req, 
       senderName: row.sender_name,
       body: row.body,
       createdAt: row.created_at,
+      messageType: row.message_type,
+      mediaItems: row.media_items || [],
+      sharedContact: row.shared_contact,
+      pinned: row.is_pinned,
+      reactions: row.reactions || [],
+      readBy: row.read_by || [],
       isMine: row.sender_id === req.user.id,
     })));
   } catch (error) {
@@ -2690,21 +3261,234 @@ app.get("/api/conversations/:conversationId/messages", requireAuth, async (req, 
   }
 });
 
-app.post("/api/conversations/:conversationId/messages", requireAuth, async (req, res) => {
-  if (!pool) return res.status(503).json({ error: "Configura PostgreSQL para enviar mensajes." });
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.conversationId)) {
-    return res.status(404).json({ error: "Conversación no encontrada." });
-  }
-  const body = typeof req.body.body === "string" ? req.body.body.trim() : "";
-  if (!body || body.length > 2000) {
-    return res.status(400).json({ error: "El mensaje debe tener entre 1 y 2000 caracteres." });
-  }
-
+app.get("/api/conversations/:conversationId/pins", requireAuth, async (req, res) => {
   try {
-    const participants = await pool.query(
-      `SELECT users.id, users.display_name
+    if (await hasBlockedConversationParticipant(pool, req.params.conversationId, req.user.id)) {
+      return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    }
+    const result = await pool.query(
+      `SELECT messages.id, messages.body, messages.message_type,
+              messages.media_items, messages.created_at, users.display_name AS sender_name
+       FROM conversation_pins
+       JOIN messages ON messages.id = conversation_pins.message_id
+       JOIN users ON users.id = messages.sender_id
+       JOIN conversation_members ON conversation_members.conversation_id = $1
+         AND conversation_members.user_id = $2
+       WHERE conversation_pins.conversation_id = $1
+       ORDER BY conversation_pins.created_at DESC`,
+      [req.params.conversationId, req.user.id]
+    );
+    if (result.rowCount === 0) {
+      const membership = await pool.query(
+        "SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2",
+        [req.params.conversationId, req.user.id]
+      );
+      if (membership.rowCount === 0) return res.status(404).json({ error: "Conversación no encontrada." });
+    }
+    return res.json(result.rows.map((row) => ({
+      id: row.id,
+      body: row.body,
+      messageType: row.message_type,
+      mediaItems: row.media_items || [],
+      createdAt: row.created_at,
+      senderName: row.sender_name,
+    })));
+  } catch (error) {
+    console.error("No se pudieron cargar los mensajes fijados:", error);
+    return res.status(500).json({ error: "No se pudieron cargar los mensajes fijados." });
+  }
+});
+
+app.post("/api/conversations/:conversationId/pins", requireAuth, async (req, res) => {
+  const messageId = typeof req.body.messageId === "string" ? req.body.messageId : "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(messageId)) {
+    return res.status(400).json({ error: "Indica un mensaje válido para fijar." });
+  }
+  try {
+    const membership = await pool.query(
+      "SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2",
+      [req.params.conversationId, req.user.id]
+    );
+    if (membership.rowCount === 0) return res.status(404).json({ error: "Conversación no encontrada." });
+    if (await hasBlockedConversationParticipant(pool, req.params.conversationId, req.user.id)) {
+      return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    }
+    const result = await pool.query(
+      `INSERT INTO conversation_pins (conversation_id, message_id, pinned_by)
+       SELECT $1, messages.id, $3 FROM messages
+       WHERE messages.id = $2 AND messages.conversation_id = $1
+       ON CONFLICT DO NOTHING`,
+      [req.params.conversationId, messageId, req.user.id]
+    );
+    if (result.rowCount === 0) {
+      const existing = await pool.query(
+        "SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2",
+        [messageId, req.params.conversationId]
+      );
+      if (existing.rowCount === 0) return res.status(404).json({ error: "Mensaje no encontrado." });
+    }
+    return res.json({ pinned: true });
+  } catch (error) {
+    console.error("No se pudo fijar el mensaje:", error);
+    return res.status(500).json({ error: "No se pudo fijar el mensaje." });
+  }
+});
+
+app.delete("/api/conversations/:conversationId/pins/:messageId", requireAuth, async (req, res) => {
+  try {
+    if (await hasBlockedConversationParticipant(pool, req.params.conversationId, req.user.id)) {
+      return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    }
+    const result = await pool.query(
+      `DELETE FROM conversation_pins
+       USING conversation_members
+       WHERE conversation_pins.conversation_id = $1
+         AND conversation_pins.message_id = $2
+         AND conversation_members.conversation_id = $1
+         AND conversation_members.user_id = $3`,
+      [req.params.conversationId, req.params.messageId, req.user.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Mensaje fijado no encontrado." });
+    return res.json({ pinned: false });
+  } catch (error) {
+    console.error("No se pudo quitar el mensaje fijado:", error);
+    return res.status(500).json({ error: "No se pudo quitar el mensaje fijado." });
+  }
+});
+
+app.post("/api/conversations/:conversationId/messages/:messageId/reactions", requireAuth, async (req, res) => {
+  const allowedReactions = new Set(["👍", "❤️", "😂", "😮", "😢", "🙏"]);
+  const emoji = typeof req.body.emoji === "string" ? req.body.emoji : "";
+  if (!allowedReactions.has(emoji)) return res.status(400).json({ error: "Esa reacción no está disponible." });
+  try {
+    const membership = await pool.query(
+      `SELECT 1 FROM conversation_members
+       JOIN messages ON messages.conversation_id = conversation_members.conversation_id
+       WHERE conversation_members.conversation_id = $1
+         AND conversation_members.user_id = $2 AND messages.id = $3`,
+      [req.params.conversationId, req.user.id, req.params.messageId]
+    );
+    if (membership.rowCount === 0) return res.status(404).json({ error: "Mensaje no encontrado." });
+    if (await hasBlockedConversationParticipant(pool, req.params.conversationId, req.user.id)) {
+      return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    }
+    const removed = await pool.query(
+      `DELETE FROM message_reactions
+       WHERE message_id = $1 AND user_id = $2 AND emoji = $3`,
+      [req.params.messageId, req.user.id, emoji]
+    );
+    if (removed.rowCount > 0) return res.json({ reacted: false });
+    await pool.query(
+      `INSERT INTO message_reactions (message_id, user_id, emoji)
+       VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+      [req.params.messageId, req.user.id, emoji]
+    );
+    return res.json({ reacted: true });
+  } catch (error) {
+    console.error("No se pudo actualizar la reacción del mensaje:", error);
+    return res.status(500).json({ error: "No se pudo actualizar la reacción." });
+  }
+});
+
+app.post("/api/conversations/:conversationId/typing", requireAuth, async (req, res) => {
+  if (typeof req.body.typing !== "boolean") {
+    return res.status(400).json({ error: "El estado de escritura no es válido." });
+  }
+  try {
+    if (await hasBlockedConversationParticipant(pool, req.params.conversationId, req.user.id)) {
+      return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    }
+    const result = await pool.query(
+      `UPDATE conversation_members
+       SET typing_until = CASE WHEN $3 THEN now() + interval '5 seconds' ELSE NULL END
+       WHERE conversation_id = $1 AND user_id = $2`,
+      [req.params.conversationId, req.user.id, req.body.typing]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Conversación no encontrada." });
+    return res.json({ typing: req.body.typing });
+  } catch (error) {
+    console.error("No se pudo actualizar el indicador de escritura:", error);
+    return res.status(500).json({ error: "No se pudo actualizar el indicador de escritura." });
+  }
+});
+
+app.get("/api/conversations/:conversationId/typing", requireAuth, async (req, res) => {
+  try {
+    const membership = await pool.query(
+      "SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2",
+      [req.params.conversationId, req.user.id]
+    );
+    if (membership.rowCount === 0) return res.status(404).json({ error: "Conversación no encontrada." });
+    const blocked = await pool.query(
+      `SELECT 1 FROM user_blocks
+       JOIN conversation_members peer ON peer.conversation_id = $1 AND peer.user_id <> $2
+       WHERE (user_blocks.blocker_id = $2 AND user_blocks.blocked_id = peer.user_id)
+          OR (user_blocks.blocker_id = peer.user_id AND user_blocks.blocked_id = $2)
+       LIMIT 1`,
+      [req.params.conversationId, req.user.id]
+    );
+    if (blocked.rowCount > 0) return res.status(403).json({ error: "No se puede acceder a esta conversación." });
+    const result = await pool.query(
+      `SELECT users.display_name
        FROM conversation_members
        JOIN users ON users.id = conversation_members.user_id
+       WHERE conversation_members.conversation_id = $1
+         AND conversation_members.user_id <> $2
+         AND conversation_members.typing_until > now()`,
+      [req.params.conversationId, req.user.id]
+    );
+    return res.json({ users: result.rows.map((row) => row.display_name) });
+  } catch (error) {
+    console.error("No se pudo consultar quién está escribiendo:", error);
+    return res.status(500).json({ error: "No se pudo consultar el indicador de escritura." });
+  }
+});
+
+app.post("/api/conversations/:conversationId/messages", requireAuth, receiveChatMedia, async (req, res) => {
+  if (!pool) {
+    await removeTemporaryFiles(req.files || []);
+    return res.status(503).json({ error: "Configura PostgreSQL para enviar mensajes." });
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.conversationId)) {
+    await removeTemporaryFiles(req.files || []);
+    return res.status(404).json({ error: "Conversación no encontrada." });
+  }
+  const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+  const requestedType = typeof req.body?.messageType === "string" ? req.body.messageType : "text";
+  const contactName = typeof req.body?.contactName === "string" ? req.body.contactName.trim() : "";
+  const files = req.files || [];
+  if (body.length > 2000 || (!body && files.length === 0 && requestedType !== "contact")) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Escribe un mensaje o adjunta un archivo; el texto admite hasta 2000 caracteres." });
+  }
+  if (requestedType === "contact" && (!contactName || contactName.length > 40)) {
+    await removeTemporaryFiles(files);
+    return res.status(400).json({ error: "Indica el nombre del contacto de Nexa que quieres compartir." });
+  }
+
+  let storedMedia = [];
+  try {
+    let sharedContact = null;
+    if (requestedType === "contact") {
+      const contact = await pool.query(
+        "SELECT display_name FROM users WHERE lower(display_name) = lower($1)",
+        [contactName]
+      );
+      if (contact.rowCount === 0) {
+        await removeTemporaryFiles(files);
+        return res.status(404).json({ error: "No encontramos ese contacto de Nexa." });
+      }
+      sharedContact = { displayName: contact.rows[0].display_name };
+    }
+
+    const participants = await pool.query(
+      `SELECT users.id, users.display_name,
+              conversation_members.is_muted,
+              COALESCE(user_messaging_preferences.notifications_enabled, true) AS notifications_enabled
+       FROM conversation_members
+       JOIN users ON users.id = conversation_members.user_id
+       LEFT JOIN user_messaging_preferences
+         ON user_messaging_preferences.user_id = users.id
        WHERE conversation_members.conversation_id = $1`,
       [req.params.conversationId]
     );
@@ -2722,18 +3506,39 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
       return res.status(403).json({ error: "No se puede enviar este mensaje." });
     }
 
+    storedMedia = files.length > 0 ? await storeMediaFiles(files) : [];
+    const messageType = requestedType === "contact"
+      ? "contact"
+      : storedMedia.length > 0 && storedMedia.every((item) => item.mediaType.startsWith("audio/"))
+        ? "audio"
+        : storedMedia.length > 0 ? "media" : "text";
     const client = await pool.connect();
     let result;
     try {
       await client.query("BEGIN");
       result = await client.query(
-        `INSERT INTO messages (id, conversation_id, sender_id, body)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, sender_id, body, created_at`,
-        [crypto.randomUUID(), req.params.conversationId, req.user.id, body]
+        `INSERT INTO messages
+           (id, conversation_id, sender_id, body, message_type, media_items, shared_contact)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
+         RETURNING id, sender_id, body, created_at, message_type, media_items, shared_contact`,
+        [
+          crypto.randomUUID(),
+          req.params.conversationId,
+          req.user.id,
+          body,
+          messageType,
+          JSON.stringify(storedMedia),
+          sharedContact ? JSON.stringify(sharedContact) : null,
+        ]
       );
       const message = result.rows[0];
+      await client.query(
+        `UPDATE conversation_members SET hidden_at = NULL
+         WHERE conversation_id = $1`,
+        [req.params.conversationId]
+      );
       for (const recipient of recipients) {
+        if (!recipient.notifications_enabled || recipient.is_muted) continue;
         await client.query(
           `INSERT INTO notifications (id, user_id, actor_id, kind, payload)
            VALUES ($1, $2, $3, 'message', $4::jsonb)`,
@@ -2754,7 +3559,9 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
     } finally {
       client.release();
     }
-    recipients.forEach((recipient) => {
+    recipients.filter((recipient) =>
+      recipient.notifications_enabled && !recipient.is_muted
+    ).forEach((recipient) => {
       void sendPushNotification(recipient.id, "message", req.user.displayName, {
         conversationId: req.params.conversationId,
       });
@@ -2766,11 +3573,21 @@ app.post("/api/conversations/:conversationId/messages", requireAuth, async (req,
       senderName: req.user.displayName,
       body: message.body,
       createdAt: message.created_at,
+      messageType: message.message_type,
+      mediaItems: message.media_items || [],
+      sharedContact: message.shared_contact,
+      pinned: false,
+      reactions: [],
+      readBy: [],
       isMine: true,
     });
   } catch (error) {
     console.error("No se pudo enviar el mensaje:", error);
-    return res.status(500).json({ error: "No se pudo enviar el mensaje." });
+    return res.status(error.statusCode || 500).json({
+      error: error.statusCode ? error.message : "No se pudo enviar el mensaje.",
+    });
+  } finally {
+    await removeTemporaryFiles(files);
   }
 });
 

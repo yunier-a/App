@@ -69,6 +69,34 @@
           <button id="btn-live" class="toolbar-action live-toolbar-action" type="button" aria-label="Abrir directos en vivo">
             <span class="live-indicator" aria-hidden="true"></span><span>En vivo</span>
           </button>
+          <div class="theme-picker-wrap">
+            <button id="btn-theme-presets" class="toolbar-action theme-presets" type="button" aria-label="Elegir tema visual" aria-expanded="false" aria-controls="theme-palette-menu">
+              <span aria-hidden="true">◉</span><span>Temas</span>
+            </button>
+            <section id="theme-palette-menu" class="theme-palette-menu" role="dialog" aria-label="Elige la apariencia" hidden>
+              <div class="theme-palette-heading">
+                <strong>Personaliza Nexa</strong>
+                <span>Elige tu color y estilo</span>
+              </div>
+              <div class="theme-palette-options" role="group" aria-label="Temas disponibles">
+                <button class="theme-palette-option" type="button" data-skin="aurora" aria-pressed="true">
+                  <span class="theme-swatch swatch-aurora" aria-hidden="true"></span><span><strong>Aurora</strong><small>Azul y violeta</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="ocean" aria-pressed="false">
+                  <span class="theme-swatch swatch-ocean" aria-hidden="true"></span><span><strong>Océano</strong><small>Turquesa y azul</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="sunset" aria-pressed="false">
+                  <span class="theme-swatch swatch-sunset" aria-hidden="true"></span><span><strong>Atardecer</strong><small>Coral y cálido</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="forest" aria-pressed="false">
+                  <span class="theme-swatch swatch-forest" aria-hidden="true"></span><span><strong>Bosque</strong><small>Verde y natural</small></span>
+                </button>
+                <button class="theme-palette-option" type="button" data-skin="mono" aria-pressed="false">
+                  <span class="theme-swatch swatch-mono" aria-hidden="true"></span><span><strong>Minimal</strong><small>Neutro y sereno</small></span>
+                </button>
+              </div>
+            </section>
+          </div>
           <button id="btn-theme-toggle" class="toolbar-action theme-toggle" type="button" aria-label="Cambiar a modo oscuro" title="Cambiar a modo oscuro" aria-pressed="false">
             <span class="theme-toggle-icon" aria-hidden="true">☾</span><span>Tema</span>
           </button>
@@ -366,6 +394,17 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
             <input id="conversation-search-input" type="search" placeholder="Buscar en mensajes" aria-label="Buscar conversaciones" autocomplete="off" />
           </label>
+          <div class="messaging-preferences">
+            <label for="message-permission-select">Quién puede escribirte</label>
+            <select id="message-permission-select">
+              <option value="everyone">Cualquier cuenta</option>
+              <option value="followed">Cuentas que sigo</option>
+              <option value="friends">Amistades</option>
+            </select>
+            <label class="messaging-toggle"><input id="message-notifications-toggle" type="checkbox" checked /> Notificaciones</label>
+            <label class="messaging-toggle"><input id="message-sound-toggle" type="checkbox" checked /> Sonido</label>
+          </div>
+          <button id="btn-new-group" class="new-group-button" type="button">＋ Crear grupo</button>
           <div id="conversation-list" class="conversation-list">
             <p class="social-empty">Inicia una conversación desde el perfil de alguien.</p>
           </div>
@@ -377,18 +416,55 @@
               <span class="conversation-empty-avatar" aria-hidden="true">✦</span>
               <div><strong>Elige una conversación</strong><small>Tus mensajes aparecerán aquí.</small></div>
             </div>
+            <div class="conversation-actions" hidden>
+              <button id="btn-start-audio-call" type="button" aria-label="Iniciar llamada de voz" title="Llamada de voz">☎</button>
+              <button id="btn-start-video-call" type="button" aria-label="Iniciar videollamada" title="Videollamada">▣</button>
+              <button id="btn-toggle-mute-chat" type="button">Silenciar</button>
+              <button id="btn-toggle-restrict-chat" type="button">Restringir</button>
+              <button id="btn-block-chat" type="button">Bloquear</button>
+              <button id="btn-delete-chat" type="button">Eliminar chat</button>
+            </div>
           </div>
+          <div id="pinned-messages" class="pinned-messages" hidden></div>
+          <p id="conversation-typing" class="conversation-typing" role="status" aria-live="polite" hidden></p>
           <div id="messages-list" class="messages-list">
             <p class="social-empty">Tus mensajes aparecerán aquí.</p>
           </div>
           <form id="message-form" class="message-form" hidden>
             <label class="visually-hidden" for="message-body">Escribe un mensaje</label>
-            <textarea id="message-body" maxlength="2000" rows="2" placeholder="Escribe un mensaje..." required></textarea>
-            <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje">
-              <span aria-hidden="true">➤</span>
-            </button>
+            <textarea id="message-body" maxlength="2000" rows="2" placeholder="Escribe un mensaje..."></textarea>
+            <div class="message-composer-tools">
+              <button id="btn-message-emoji" type="button" aria-label="Elegir emoji" title="Emoji">☺</button>
+              <label class="message-attach-button" for="message-media-input" aria-label="Adjuntar fotos, videos o archivos de audio" title="Adjuntar archivo">＋</label>
+              <input id="message-media-input" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,audio/webm,audio/ogg,audio/mpeg,audio/mp4,audio/wav,application/pdf,text/plain,text/csv,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple />
+              <button id="btn-message-contact" type="button" aria-label="Compartir contacto">♙</button>
+              <button id="btn-message-audio" type="button" aria-label="Grabar mensaje de voz">🎙</button>
+              <button class="btn-primary message-send-button" type="submit" aria-label="Enviar mensaje"><span aria-hidden="true">➤</span></button>
+            </div>
+            <div id="message-emoji-picker" class="message-emoji-picker" role="group" aria-label="Emojis" hidden></div>
+            <div id="message-attachment-preview" class="message-attachment-preview" aria-live="polite" hidden></div>
           </form>
         </section>
+      </div>
+    </section>
+  </div>
+
+  <div id="private-call-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="private-call-title">
+    <section class="private-call-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">LLAMADA PRIVADA</p><h2 id="private-call-title">Conectando…</h2></div>
+        <button id="btn-close-private-call" class="btn-icon" type="button" aria-label="Cerrar llamada">✕</button>
+      </header>
+      <div id="private-call-stage" class="private-call-stage">
+        <video id="private-call-remote-video" autoplay playsinline></video>
+        <video id="private-call-local-video" autoplay muted playsinline></video>
+        <div id="private-call-audio" class="private-call-audio" aria-hidden="true"></div>
+        <p id="private-call-status" role="status">Llamando…</p>
+      </div>
+      <div class="private-call-controls">
+        <button id="btn-private-call-mute" type="button">Silenciar micrófono</button>
+        <button id="btn-private-call-camera" type="button">Apagar cámara</button>
+        <button id="btn-private-call-end" class="btn-danger" type="button">Finalizar llamada</button>
       </div>
     </section>
   </div>
