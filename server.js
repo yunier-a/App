@@ -3239,7 +3239,7 @@ app.get("/api/conversations/:conversationId/messages", requireAuth, async (req, 
        WHERE messages.conversation_id = $1
        ORDER BY messages.created_at DESC
        LIMIT 100`,
-      [req.params.conversationId]
+      [req.params.conversationId, req.user.id]
     );
     return res.json(result.rows.reverse().map((row) => ({
       id: row.id,
