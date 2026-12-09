@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Nexa — Comunidad en movimiento</title>
+  <title>Nexus — Comunidad en movimiento</title>
   <meta name="theme-color" content="#101114" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Nexa" />
+  <meta name="apple-mobile-web-app-title" content="Nexus" />
   <script src="theme.js"></script>
   <link rel="icon" type="image/png" sizes="32x32" href="seasonal-icons/nexa-winter-32.png?v=seasonal-icons-v1" />
   <link rel="apple-touch-icon" sizes="180x180" href="seasonal-icons/nexa-winter-180.png?v=seasonal-icons-v1" />
@@ -22,7 +22,7 @@
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">N</span>
         <div>
-          <h1>NEXA</h1>
+          <h1>NEXUS</h1>
           <span class="brand-caption">IDEAS QUE CONECTAN</span>
         </div>
       </div>
@@ -45,7 +45,7 @@
         <div class="home-brandbar">
           <span class="brand-icon" aria-hidden="true">N</span>
           <div class="home-brand-copy">
-            <h1>NEXA</h1>
+            <h1>NEXUS</h1>
             <p>Conecta, comparte y disfruta</p>
           </div>
         </div>
@@ -76,7 +76,7 @@
             </button>
             <section id="theme-palette-menu" class="theme-palette-menu" role="dialog" aria-label="Elige la apariencia" hidden>
               <div class="theme-palette-heading">
-                <strong>Personaliza Nexa</strong>
+                <strong>Personaliza Nexus</strong>
                 <span>Elige tu color y estilo</span>
               </div>
               <div class="theme-palette-options" role="group" aria-label="Temas disponibles">
@@ -340,6 +340,12 @@
           />
           <button id="btn-publish" class="btn-primary">Publicar Hilo</button>
         </div>
+        <nav class="composer-mode-tabs" aria-label="Tipo de contenido">
+          <button type="button" class="is-active" data-composer-mode="post">Publicación</button>
+          <button type="button" data-composer-mode="story">Historia</button>
+          <button type="button" data-composer-mode="reel">Clip</button>
+          <button type="button" data-composer-mode="live">En vivo</button>
+        </nav>
       </section>
     </section>
   </div>
@@ -502,7 +508,7 @@
                   </button>
                   <button id="btn-report-chat" class="conversation-menu-item" type="button">
                     <span class="icon-3d icon-3d--report" aria-hidden="true">🚩</span>
-                    <span class="conversation-menu-copy"><strong>Reportar cuenta</strong><small>Enviar un reporte al equipo de Nexa</small></span>
+                    <span class="conversation-menu-copy"><strong>Reportar cuenta</strong><small>Enviar un reporte al equipo de Nexus</small></span>
                   </button>
                   <hr />
                   <button id="btn-delete-chat" class="conversation-menu-item is-danger" type="button">
@@ -559,22 +565,29 @@
     </section>
   </div>
 
-  <div id="private-call-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="private-call-title">
+  <div id="private-call-modal" class="modal private-call-modal hidden" role="dialog" aria-modal="true" aria-labelledby="private-call-title">
     <section class="private-call-dialog">
       <header class="social-dialog-header">
         <div><p class="social-kicker">LLAMADA PRIVADA</p><h2 id="private-call-title">Conectando…</h2></div>
         <button id="btn-close-private-call" class="btn-icon" type="button" aria-label="Cerrar llamada">✕</button>
       </header>
       <div id="private-call-stage" class="private-call-stage">
+        <div class="private-call-audio-visual" aria-hidden="true">
+          <span class="private-call-audio-ring private-call-audio-ring--outer"></span>
+          <span class="private-call-audio-ring private-call-audio-ring--middle"></span>
+          <span id="private-call-avatar" class="private-call-avatar">N</span>
+          <strong id="private-call-peer-name"></strong>
+          <span id="private-call-duration" class="private-call-duration">00:00</span>
+        </div>
         <video id="private-call-remote-video" autoplay playsinline></video>
         <video id="private-call-local-video" autoplay muted playsinline></video>
         <div id="private-call-audio" class="private-call-audio" aria-hidden="true"></div>
         <p id="private-call-status" role="status">Llamando…</p>
       </div>
       <div class="private-call-controls">
-        <button id="btn-private-call-mute" type="button">Silenciar micrófono</button>
-        <button id="btn-private-call-camera" type="button">Apagar cámara</button>
-        <button id="btn-private-call-end" class="btn-danger" type="button">Finalizar llamada</button>
+        <button id="btn-private-call-mute" type="button"><span aria-hidden="true">🎙</span><small>Silenciar</small></button>
+        <button id="btn-private-call-camera" type="button"><span aria-hidden="true">📹</span><small>Video</small></button>
+        <button id="btn-private-call-end" class="btn-danger" type="button"><span aria-hidden="true">📞</span><small>Finalizar</small></button>
       </div>
     </section>
   </div>
@@ -588,7 +601,13 @@
           <button id="btn-close-notifications" class="btn-icon" type="button" aria-label="Cerrar notificaciones">✕</button>
         </div>
       </header>
-      <p id="push-notification-status" class="auth-message push-notification-status" role="status">Nexa intentará activar los avisos al iniciar sesión. El navegador te pedirá permiso una sola vez en este dispositivo.</p>
+      <div class="notification-filters" role="group" aria-label="Filtrar notificaciones">
+        <button type="button" class="notification-filter is-active" data-notification-filter="all" aria-pressed="true">Todas</button>
+        <button type="button" class="notification-filter" data-notification-filter="mentions" disabled title="Las menciones aún no generan notificaciones">Menciones</button>
+        <button type="button" class="notification-filter" data-notification-filter="follows" aria-pressed="false">Seguidores</button>
+        <button type="button" class="notification-filter" data-notification-filter="earnings" disabled title="La monetización aún no está disponible">Ingresos</button>
+      </div>
+      <p id="push-notification-status" class="auth-message push-notification-status" role="status">Nexus solicitará permiso para los avisos al iniciar sesión. Puedes administrarlo desde los permisos del navegador.</p>
       <div id="notifications-list" class="notifications-list">
         <p class="social-empty">Todavía no tienes notificaciones.</p>
       </div>
@@ -646,10 +665,70 @@
     <section class="profile-dialog">
       <header class="profile-modal-bar">
         <h2 id="profile-modal-heading">Perfil de la comunidad</h2>
+        <button id="btn-profile-settings" class="btn-icon" type="button" aria-label="Abrir ajustes y privacidad" title="Ajustes y privacidad">⚙</button>
         <button id="btn-close-profile" class="btn-icon" type="button" aria-label="Cerrar perfil">✕</button>
       </header>
       <div id="profile-content" class="profile-content">
         <div class="profile-loading"><span class="loading-indicator" aria-hidden="true"></span> Cargando perfil...</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="settings-modal" class="modal settings-modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <section class="social-dialog settings-dialog">
+      <header class="social-dialog-header">
+        <div><p class="social-kicker">TU CUENTA</p><h2 id="settings-modal-title">Ajustes y privacidad</h2></div>
+        <button id="btn-close-settings" class="btn-icon" type="button" aria-label="Cerrar ajustes">✕</button>
+      </header>
+      <div class="settings-content">
+        <label class="settings-search">
+          <span aria-hidden="true">⌕</span>
+          <input type="search" placeholder="Buscar ajustes..." aria-label="Buscar ajustes" disabled />
+        </label>
+        <section class="settings-group" aria-labelledby="settings-security-heading">
+          <h3 id="settings-security-heading">Cuenta y seguridad</h3>
+          <button id="btn-settings-profile" class="settings-row" type="button">
+            <span class="settings-row-icon" aria-hidden="true">♙</span>
+            <span><strong>Perfil y cuenta</strong><small>Administra tu información personal</small></span>
+            <span class="settings-row-action">Abrir</span>
+          </button>
+          <div class="settings-row is-unavailable">
+            <span class="settings-row-icon" aria-hidden="true">♙</span>
+            <span><strong>Autenticación de dos factores</strong><small>Aún no disponible</small></span>
+            <span class="settings-unavailable">Próximamente</span>
+          </div>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-privacy-heading">
+          <h3 id="settings-privacy-heading">Privacidad y notificaciones</h3>
+          <button id="btn-settings-messages" class="settings-row" type="button">
+            <span class="settings-row-icon" aria-hidden="true">✉</span>
+            <span><strong>Quién puede escribirte</strong><small>Preferencias disponibles en Mensajes</small></span>
+            <span class="settings-row-action">Gestionar</span>
+          </button>
+          <div class="settings-row settings-notice">
+            <span class="settings-row-icon" aria-hidden="true">♢</span>
+            <span><strong>Avisos de Nexus</strong><small>Se solicitan al iniciar sesión; el permiso lo controla tu navegador o dispositivo.</small></span>
+          </div>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-appearance-heading">
+          <h3 id="settings-appearance-heading">Apariencia</h3>
+          <label class="settings-row settings-theme-row" for="settings-theme-select">
+            <span class="settings-row-icon" aria-hidden="true">◐</span>
+            <span><strong>Tema</strong><small>Elige la apariencia de la aplicación</small></span>
+            <select id="settings-theme-select">
+              <option value="light">Claro</option>
+              <option value="dark">Oscuro</option>
+            </select>
+          </label>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-creator-heading">
+          <h3 id="settings-creator-heading">Creadores y monetización</h3>
+          <div class="settings-row is-unavailable">
+            <span class="settings-row-icon" aria-hidden="true">✧</span>
+            <span><strong>Pagos e ingresos</strong><small>Nexus aún no procesa pagos ni declara ingresos.</small></span>
+            <span class="settings-unavailable">No activo</span>
+          </div>
+        </section>
       </div>
     </section>
   </div>
@@ -666,6 +745,11 @@
           <button id="btn-close-creator-dashboard" class="btn-icon" type="button" aria-label="Cerrar panel de creador">✕</button>
         </div>
       </header>
+      <div class="creator-dashboard-tabs" role="tablist" aria-label="Secciones del estudio">
+        <button type="button" class="is-active" data-creator-view="overview" role="tab" aria-selected="true">Resumen</button>
+        <button type="button" data-creator-view="earnings" role="tab" aria-selected="false">Ingresos</button>
+        <button type="button" data-creator-view="audience" role="tab" aria-selected="false">Audiencia</button>
+      </div>
       <div id="creator-dashboard-content" class="creator-dashboard-content">
         <p class="social-empty">Cargando tus estadísticas...</p>
       </div>
@@ -679,7 +763,7 @@
         <button id="btn-close-auth" class="btn-icon" type="button" aria-label="Cerrar">✕</button>
       </header>
       <p class="auth-intro">Tu cuenta mantiene tus publicaciones, perfil y guardados sincronizados.</p>
-      <p class="auth-intro">Al iniciar sesión, el navegador puede pedir permiso para avisarte de mensajes, llamadas, respuestas y actividad, incluso si Nexa está cerrada.</p>
+      <p class="auth-intro">Al iniciar sesión, el navegador puede pedir permiso para avisarte de mensajes, llamadas, respuestas y actividad, incluso si Nexus está cerrada.</p>
       <form id="auth-form" class="auth-form">
         <label id="auth-display-name-label" for="auth-display-name" hidden>Nombre visible</label>
         <input id="auth-display-name" class="input-field" type="text" minlength="2" maxlength="40" autocomplete="nickname" placeholder="¿Cómo te llamamos?" hidden />

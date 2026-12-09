@@ -28,12 +28,17 @@
     button.setAttribute("aria-label", `Cambiar a modo ${nextTheme}`);
     button.setAttribute("title", `Cambiar a modo ${nextTheme}`);
     button.setAttribute("aria-pressed", String(theme === "dark"));
+    const themeSelect = document.getElementById("settings-theme-select");
+    if (themeSelect) themeSelect.value = theme;
   }
 
   function setTheme(theme) {
+    if (theme !== "light" && theme !== "dark") return;
     root.dataset.theme = theme;
     document.body.dataset.theme = theme;
     updateThemeButton(theme);
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = theme === "dark" ? "#101114" : "#f7f8fb";
 
     try {
       localStorage.setItem(THEME_KEY, theme);
@@ -61,12 +66,19 @@
     document.body.dataset.theme = root.dataset.theme;
     document.body.dataset.skin = root.dataset.skin;
     updateThemeButton(root.dataset.theme);
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = root.dataset.theme === "dark" ? "#101114" : "#f7f8fb";
 
     const themeButton = document.getElementById("btn-theme-toggle");
     if (themeButton) {
       themeButton.addEventListener("click", () => {
         setTheme(root.dataset.theme === "dark" ? "light" : "dark");
       });
+    }
+    const themeSelect = document.getElementById("settings-theme-select");
+    if (themeSelect) {
+      themeSelect.value = root.dataset.theme;
+      themeSelect.addEventListener("change", () => setTheme(themeSelect.value));
     }
 
     const picker = document.querySelector(".theme-picker-wrap");
